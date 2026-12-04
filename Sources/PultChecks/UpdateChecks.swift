@@ -9,6 +9,7 @@ import PultUpdateProtocol
     var requests = 0
     func setAutomaticUpdatesEnabled(_ enabled: Bool) { checks = enabled; installation = enabled }
     func checkForUpdates() { requests += 1 }
+    func installNow() {}
 }
 
 @MainActor private final class HelperSpy: UpdateHelperLaunching {
@@ -507,7 +508,9 @@ import PultUpdateProtocol
 }
 
 @MainActor private func updateShutdownChecks() throws {
-    for installation in [false, true] {
+    for mode in ["quit", "idle", "immediate"] {
+        let installation = mode != "quit"
+        let immediate = mode == "immediate"
         for timedOut in [false, true] {
             let suite = "PultUpdateShutdownChecks." + UUID().uuidString
             let defaults = try require(UserDefaults(suiteName: suite))
@@ -520,7 +523,7 @@ import PultUpdateProtocol
             var open = true
             var request: () -> Void = {}
             let shutdown = HistoryShutdown(schedule: { delay, body in timeoutDelay = delay; timeout = body }, deliver: { $0() }, emit: { _ in })
-            let controller = UpdateController(preferences: preferences, launcher: launcher, requestTermination: { request() }, now: { 1000 }, idleTime: { 120 }, hasOpenWindows: { open })
+            let controller = UpdateController(preferences: preferences, launcher: launcher, requestTermination: { request() }, now: { 1000 }, idleTime: { immediate ? 0 : 120 }, hasOpenWindows: { open })
             launcher.handshake(with: controller)
             controller.start()
             check(shutdown.begin())
@@ -529,7 +532,11 @@ import PultUpdateProtocol
             request = { [weak controller] in
                 check(controller?.prepareToTerminate(shutdown: shutdown, reply: { replies += 1 }) == .terminateLater)
             }
-            if installation {
+            if immediate {
+                preferences.installNow()
+                check(launcher.commands.contains(.install))
+                controller.receive(.installationRequested)
+            } else if installation {
                 controller.receive(.installationRequested)
                 check(shutdown.isAccepting, "rejected installation cannot begin shutdown drain")
                 check(timeout == nil)
@@ -737,4 +744,138 @@ import PultUpdateProtocol
     controller.tick()
     check(helper.launches == count + 1 && helper.commands.last == .start, "failed handoff restores normal helper session")
     controller.applicationWillTerminate()
+}
+
+@MainActor func updateNowChecks() throws {
+    _ = NSApplication.shared
+    let suite = "local.pult.update-now.\(UUID().uuidString)"
+    let defaults = try require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = UpdatePreferences(defaults: defaults)
+    let helper = HelperSpy()
+    var blocked = false
+    var requests = 0
+    var terminate: () -> Void = {}
+    defer { terminate = {} }
+    let controller = UpdateController(preferences: preferences, launcher: helper,
+        requestTermination: { requests += 1; terminate() }, now: { 1000 }, idleTime: { 0 },
+        canInstallImmediately: { !blocked }, hasOpenWindows: { true })
+    helper.handshake(with: controller)
+    controller.start()
+    preferences.installNow()
+    check(!helper.commands.contains(.install), "no ready update cannot install")
+    controller.receive(.ready)
+    check(preferences.isReady)
+    check(!helper.commands.contains(.install), "ready update still waits for idle")
+    blocked = true
+    preferences.installNow()
+    check(!helper.commands.contains(.install), "video or screenshot blocks installation")
+    blocked = false
+    preferences.installNow()
+    expectEqual(helper.commands.filter { $0 == .install }.count, 1)
+    controller.receive(.installationRequested)
+    controller.receive(.installationRequested)
+    expectEqual(requests, 1)
+    controller.receive(.upToDate)
+    check(!preferences.isReady)
+    controller.receive(.ready)
+    check(!controller.policy.canInstallNow, "reset removes immediate permission from the next update")
+    controller.receive(.installationRequested)
+    expectEqual(requests, 1)
+    preferences.installNow()
+    blocked = true
+    controller.receive(.installationRequested)
+    expectEqual(requests, 1)
+    blocked = false
+    terminate = {
+        blocked = true
+        expectEqual(controller.prepareToTerminate(), .terminateCancel)
+    }
+    controller.receive(.installationRequested)
+    expectEqual(requests, 2)
+    blocked = false
+    terminate = {
+        expectEqual(controller.prepareToTerminate(), .terminateNow)
+        let count = helper.commands.count
+        controller.applicationWillTerminate()
+        expectEqual(helper.commands.count, count)
+    }
+    controller.receive(.installationRequested)
+    expectEqual(requests, 3)
+    controller.receive(.error)
+    check(!preferences.isReady)
+    controller.receive(.ready)
+    helper.isRunning = false
+    controller.tick()
+    check(!preferences.isReady, "lost helper clears ready state")
+    let count = helper.commands.count
+    preferences.installNow()
+    expectEqual(helper.commands.count, count)
+    preferences.isEnabled = false
+    let disabledCount = helper.commands.count
+    preferences.installNow()
+    expectEqual(helper.commands.count, disabledCount)
+
+    let policy = UpdateInstallationPolicy(now: { 1000 }, idleTime: { 0 }, hasOpenWindows: { true })
+    policy.requestImmediateInstall()
+    check(!policy.canInstallNow)
+    policy.reset()
+    policy.updateReady()
+    check(!policy.canInstallNow)
+    policy.requestImmediateInstall()
+    check(policy.canInstallNow)
+    policy.isEnabled = false
+    check(!policy.canInstallNow)
+    policy.isEnabled = true
+    policy.reset()
+    policy.updateReady()
+    check(!policy.canInstallNow)
+    try updateNowRecoveryChecks()
+    try updateShutdownChecks()
+}
+
+@MainActor private func updateNowRecoveryChecks() throws {
+    for failure in ["error", "lostHelper"] {
+        let suite = "local.pult.update-now-recovery.\(UUID().uuidString)"
+        let defaults = try require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = UpdatePreferences(defaults: defaults)
+        let helper = HelperSpy()
+        var requests = 0
+        let controller = UpdateController(preferences: preferences, launcher: helper,
+            requestTermination: { requests += 1 }, now: { 1000 }, idleTime: { 0 },
+            hasOpenWindows: { true })
+        helper.handshake(with: controller)
+        controller.start()
+        controller.receive(.ready)
+        preferences.installNow()
+        expectEqual(helper.commands.filter { $0 == .install }.count, 1)
+        controller.receive(.installationRequested)
+        expectEqual(requests, 1)
+        if failure == "error" {
+            controller.receive(.error)
+        } else {
+            helper.isRunning = false
+            controller.tick()
+        }
+        check(!preferences.isReady, failure)
+        check(!controller.policy.canInstallNow, failure)
+        helper.isRunning = false
+        let launches = helper.launches
+        preferences.checkForUpdates()
+        expectEqual(helper.launches, launches + 1)
+        check(helper.isRunning, failure)
+        controller.receive(.ready)
+        check(preferences.isReady, failure)
+        check(!controller.policy.canInstallNow, failure)
+        controller.receive(.installationRequested)
+        controller.tick()
+        expectEqual(helper.commands.filter { $0 == .install }.count, 1)
+        expectEqual(requests, 1)
+        preferences.installNow()
+        expectEqual(helper.commands.filter { $0 == .install }.count, 2)
+        controller.receive(.installationRequested)
+        controller.receive(.installationRequested)
+        expectEqual(requests, 2)
+    }
 }

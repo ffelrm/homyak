@@ -64,7 +64,14 @@ import PultUpdateProtocol
     private var handshakeStarted: TimeInterval?
     private var cancellationOnly = false
     private var timer: Timer?
-    private var ready = false
+    private var ready = false {
+        didSet {
+            preferences.isReady = ready
+            if !ready { immediateTerminationRequested = false }
+        }
+    }
+    private let canInstallImmediately: () -> Bool
+    private var immediateTerminationRequested = false
     private var pendingCheck = false
     private var stopping = false
     private var cancellationStarted: TimeInterval?
@@ -92,9 +99,10 @@ import PultUpdateProtocol
                 now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
                 idleTime: @escaping () -> TimeInterval = {
                     CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .init(rawValue: UInt32.max)!)
-                }, hasOpenWindows: @escaping () -> Bool) {
+                }, canInstallImmediately: @escaping () -> Bool = { true }, hasOpenWindows: @escaping () -> Bool) {
         self.now = now
         self.requestTermination = requestTermination
+        self.canInstallImmediately = canInstallImmediately
         self.preferences = preferences
         self.launcher = launcher ?? WorkspaceUpdateHelper()
         self.restoredFailure = restoredFailure
@@ -221,7 +229,15 @@ import PultUpdateProtocol
         else { setAutomaticUpdatesEnabled(true) }
     }
 
+    public func installNow() {
+        guard preferences.isEnabled, ready, helperRunning, handshakeAcknowledged,
+              !stopping, !terminationPending, !immediateTerminationRequested, canInstallImmediately() else { return }
+        policy.requestImmediateInstall()
+        send(.install)
+    }
+
     public func tick() {
+        preferences.canInstallImmediately = canInstallImmediately()
         guard !terminationPending else { return }
         if launching { return }
         if recoverAfterHandoff && !helperRunning {
@@ -260,7 +276,7 @@ import PultUpdateProtocol
         }
         if now() - lastResponse > 30 { lostHelper = true; receive(.error) }
         send(.ping)
-        if ready && policy.canInstallNow { send(.install) }
+        if ready && policy.canInstallNow && (!policy.immediateInstallRequested || canInstallImmediately()) { send(.install) }
     }
 
     @objc private func receiveNotification(_ notification: Notification) {
@@ -304,6 +320,10 @@ import PultUpdateProtocol
             tick()
         case .installationRequested:
             guard !terminationPending, ready, !stopping, policy.canInstallNow else { return }
+            if policy.immediateInstallRequested {
+                guard !immediateTerminationRequested, canInstallImmediately(), helperRunning else { return }
+                immediateTerminationRequested = true
+            }
             updateTerminationRequested = true
             defer { updateTerminationRequested = false }
             requestTermination()
@@ -345,7 +365,12 @@ import PultUpdateProtocol
         let updateRequest = updateTerminationRequested
         updateTerminationRequested = false
         if updateRequest {
-            guard ready, !stopping, policy.canInstallNow else { exitingForUpdate = false; return .terminateCancel }
+            guard ready, !stopping, policy.canInstallNow,
+                  !policy.immediateInstallRequested || canInstallImmediately() else {
+                immediateTerminationRequested = false
+                exitingForUpdate = false
+                return .terminateCancel
+            }
             exitingForUpdate = true
         } else { exitingForUpdate = false }
         return .terminateNow

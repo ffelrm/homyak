@@ -51,6 +51,8 @@ func makeStore() throws -> ClipStore {
 
 MainActor.assumeIsolated {
     let focusedSuites: [String: [(String, @MainActor () throws -> Void)]] = [
+        "--update-now-checks": [("update now", updateNowChecks), ("update settings", updateSettingsChecks)],
+        "--settings-frame-checks": [("settings frames", settingsFrameChecks)],
         "--lifecycle-checks": [("lifecycle", lifecycleChecks)],
         "--clipboard-snippet-checks": [("hotkeys", reviewHotkeyRegressions), ("snippet conflicts", reviewSnippetSaveConflicts), ("snippets", snippetChecks)]
     ]
@@ -121,6 +123,7 @@ MainActor.assumeIsolated {
         ("границы реакций и расписания Brath", brathCoreBoundaryChecks),
         ("main stalls and large copies", mainStallChecks),
         ("export ownership and history shutdown", exportOwnershipAndHistoryShutdownChecks),
+        ("update now", updateNowChecks), ("update settings", updateSettingsChecks),
         ("updates", updateChecks),
         ("modal shutdown and launch lifecycle", lifecycleChecks),
         ("review selection", reviewSelectionRegressions), ("review watcher", reviewWatcherRegressions), ("selection history capture", selectionHistoryCaptureChecks), ("review hotkeys", reviewHotkeyRegressions), ("review snippet save conflicts", reviewSnippetSaveConflicts),

@@ -20,6 +20,17 @@ public struct SettingsPermissionState {
     }
 }
 
+public struct SettingsLoginState {
+    public let isEnabled: Bool
+    public let statusText: String
+    public init(isEnabled: Bool, statusText: String) {
+        self.isEnabled = isEnabled; self.statusText = statusText
+    }
+    @MainActor public static var current: Self {
+        Self(isEnabled: LoginLaunchController.shared.isEnabled, statusText: LoginLaunchController.shared.statusText)
+    }
+}
+
 @MainActor private func settingsTypography(_ view: NSView) {
     if let control = view as? NSControl {
         control.font = .systemFont(ofSize: 13, weight: control.identifier?.rawValue == "settingsSectionHeading" ? .semibold : .regular)
@@ -221,7 +232,8 @@ public struct SettingsPermissionState {
 
 @MainActor private final class GeneralSettingsView: SettingsForm {
     private let updateStatus = NSTextField(wrappingLabelWithString: "")
-    private let updates = UpdatePreferences.shared
+    private let updates: UpdatePreferences
+    private let loginState: @MainActor () -> SettingsLoginState
     private let automaticUpdates = NSButton(checkboxWithTitle: "Обновлять автоматически", target: nil, action: nil)
     private let checkUpdates = NSButton(title: "Проверить обновления", target: nil, action: nil)
     private let settings: PultSettings
@@ -237,7 +249,8 @@ public struct SettingsPermissionState {
     private let permissions = NSStackView()
     private let appearanceChoice = NSPopUpButton()
     private let permissionState: () -> SettingsPermissionState
-    init(settings: PultSettings, canClear: Bool, clear: @escaping () -> Void, permissionState: @escaping () -> SettingsPermissionState, brathPreferences: BrathPreferences) {
+    init(settings: PultSettings, canClear: Bool, clear: @escaping () -> Void, permissionState: @escaping () -> SettingsPermissionState, brathPreferences: BrathPreferences, updates: UpdatePreferences, loginState: @escaping @MainActor () -> SettingsLoginState, version: String) {
+        self.updates = updates; self.loginState = loginState
         self.brathPreferences = brathPreferences
         self.settings = settings; self.clear = clear; self.permissionState = permissionState
         super.init(height: 422)
@@ -266,7 +279,6 @@ public struct SettingsPermissionState {
         automaticUpdates.identifier = NSUserInterfaceItemIdentifier("automaticUpdates")
         checkUpdates.target = self; checkUpdates.action = #selector(checkForUpdates)
         checkUpdates.identifier = NSUserInterfaceItemIdentifier("checkUpdates")
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
         group("Обновления", rows: [("", automaticUpdates), ("", checkUpdates), ("Версия", NSTextField(labelWithString: version)), ("", updateStatus)])
         NotificationCenter.default.addObserver(self, selector: #selector(syncUpdateStatus), name: UpdatePreferences.statusDidChange, object: updates)
         syncUpdateStatus()
@@ -300,8 +312,9 @@ public struct SettingsPermissionState {
         pause.isEnabled = settings.clipboardEnabled
     }
     @objc private func syncLogin() {
-        login.state = LoginLaunchController.shared.isEnabled ? .on : .off
-        loginStatus.stringValue = LoginLaunchController.shared.statusText
+        let state = loginState()
+        login.state = state.isEnabled ? .on : .off
+        loginStatus.stringValue = state.statusText
     }
     @objc private func toggleBrath() {
         brathPreferences.isEnabled = brath.state == .on
@@ -309,19 +322,27 @@ public struct SettingsPermissionState {
     @objc private func syncBrath() {
         brath.state = brathPreferences.isEnabled ? .on : .off
     }
-    @objc private func syncUpdateStatus() { updateStatus.stringValue = updates.status }
+    @objc private func syncUpdateStatus() {
+        updateStatus.stringValue = updates.status
+        automaticUpdates.state = updates.isEnabled ? .on : .off
+        checkUpdates.title = updates.isReady ? "Обновить и перезапустить" : "Проверить обновления"
+        checkUpdates.isEnabled = updates.isEnabled && updates.canInstallImmediately
+    }
     @objc private func toggleUpdates() {
         updates.isEnabled = automaticUpdates.state == .on
-        checkUpdates.isEnabled = updates.isEnabled
+        syncUpdateStatus()
     }
-    @objc private func checkForUpdates() { updates.checkForUpdates() }
+    @objc private func checkForUpdates() {
+        if updates.isReady { updates.installNow() }
+        else { updates.checkForUpdates() }
+    }
     func refresh() {
-        automaticUpdates.state = updates.isEnabled ? .on : .off
-        checkUpdates.isEnabled = updates.isEnabled
+        syncUpdateStatus()
         syncSettings()
         syncBrath()
-        login.state = LoginLaunchController.shared.isEnabled ? .on : .off
-        loginStatus.stringValue = LoginLaunchController.shared.statusText
+        let state = loginState()
+        login.state = state.isEnabled ? .on : .off
+        loginStatus.stringValue = state.statusText
         pause.state = settings.recordingPaused ? .on : .off
         permissions.arrangedSubviews.forEach { permissions.removeArrangedSubview($0); $0.removeFromSuperview() }
         let current = permissionState()
@@ -598,10 +619,10 @@ public struct SettingsPermissionState {
         return toolbar
     }()
     private var activationObserver: NSObjectProtocol?
-    public init(settings: PultSettings, clipboard: ClipboardModule?, clearHistory: @escaping () -> Void = {}, applications: [String: SettingsApplication] = [:], permissionState: @escaping () -> SettingsPermissionState = { .current }, brathPreferences: BrathPreferences? = nil) {
+    public init(settings: PultSettings, clipboard: ClipboardModule?, clearHistory: @escaping () -> Void = {}, applications: [String: SettingsApplication] = [:], permissionState: @escaping () -> SettingsPermissionState = { .current }, brathPreferences: BrathPreferences? = nil, updates: UpdatePreferences? = nil, loginState: @escaping @MainActor () -> SettingsLoginState = { .current }, version: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—") {
         snippetSettings = SnippetSettingsView(clipboard: clipboard)
         super.init(frame: NSRect(x: 0, y: 0, width: 620, height: 386))
-        pages = ["general": GeneralSettingsView(settings: settings, canClear: clipboard != nil, clear: clearHistory, permissionState: permissionState, brathPreferences: brathPreferences ?? .shared),
+        pages = ["general": GeneralSettingsView(settings: settings, canClear: clipboard != nil, clear: clearHistory, permissionState: permissionState, brathPreferences: brathPreferences ?? .shared, updates: updates ?? .shared, loginState: loginState, version: version),
                  "clipboard": ClipboardSettingsView(settings: settings, snippets: snippetSettings, applications: applications),
                  "screenshots": ScreenshotSettingsView(settings: settings), "layout": LayoutSettingsView(settings: settings, applications: applications)]
         selectSection("general")

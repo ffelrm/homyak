@@ -353,15 +353,22 @@ private final class FrameDefaults: UserDefaults {
         settings.excludedBundleIDs = applicationFixtures
         settings.layoutExcludedBundleIDs = applicationFixtures
         let applications = try SettingsApplication.fixtures(paths: ["/Applications/Safari.app", "/System/Applications/Mail.app", "/System/Applications/Utilities/Terminal.app"])
-        for section in SettingsView.sections {
+        let updates = UpdatePreferences(defaults: FrameDefaults())
+        updates.status = "Установлена последняя версия"
+        let sections = SettingsView.sections + [("general-update-ready", "Общие", "gearshape")]
+        for section in sections {
+            updates.isReady = section.0 == "general-update-ready"
+            updates.status = updates.isReady ? "Обновление готово; установится во время простоя или при выходе" : "Установлена последняя версия"
             let settingsWindow = FrameSettingsWindow(contentRect: CGRect(x: 0, y: 0, width: 620, height: 386), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
             settingsWindow.isReleasedWhenClosed = false
             settingsWindow.title = "Настройки Хомяка"
             settingsWindow.appearance = appearance
             let settingsView = SettingsView(settings: settings, clipboard: clipboard, applications: applications, permissionState: {
                 SettingsPermissionState(screenCapture: true, inputMonitoring: false, accessibility: false)
-            })
-            settingsView.selectSection(section.0)
+            }, updates: updates, loginState: {
+                SettingsLoginState(isEnabled: true, statusText: "Запуск при входе и восстановление после падения включены.")
+            }, version: "0.3.6")
+            settingsView.selectSection(section.0 == "general-update-ready" ? "general" : section.0)
             settingsWindow.contentView = settingsView
             settingsWindow.becomeKey()
             settingsWindow.becomeMain()

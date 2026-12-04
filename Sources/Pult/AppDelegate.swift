@@ -52,7 +52,9 @@ import os
     func applicationDidFinishLaunching(_ notification: Notification) {
         settings.appearance.apply()
         MainStallWatchdog.shared.start()
-        let updates = UpdateController(preferences: .shared, hasOpenWindows: { [weak self] in
+        let updates = UpdateController(preferences: .shared, canInstallImmediately: { [weak self] in
+            self?.screenshots?.isScreenshotOpen != true && self?.screenshots?.isVideoActive != true
+        }, hasOpenWindows: { [weak self] in
             UpdateController.hasOpenWindows(NSApp.windows, statusItemWindow: self?.statusItem?.button?.window) ||
                 self?.clipboard?.isHistoryOpen == true || self?.screenshots?.isScreenshotOpen == true || self?.screenshots?.isVideoActive == true
         })
