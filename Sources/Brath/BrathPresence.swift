@@ -28,7 +28,7 @@ public final class BrathPresence: NSObject, NSApplicationDelegate {
     public static func notch(frame: CGRect, left: CGRect?, right: CGRect?) -> CGRect? {
         guard let left, let right, !left.isEmpty, !right.isEmpty,
               left.maxX < right.minX, left.height > 0, right.height > 0 else { return nil }
-        let height = min(left.height, right.height)
+        let height = min(left.height, right.height, 32)
         let rect = CGRect(x: left.maxX, y: frame.maxY - height, width: right.minX - left.maxX, height: height)
         guard frame.contains(rect) else { return nil }
         return rect
@@ -126,6 +126,7 @@ public final class BrathPresence: NSObject, NSApplicationDelegate {
     }
 
     private func updateMotion() {
+        director.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         panel?.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         status?.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }

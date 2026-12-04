@@ -8,20 +8,24 @@ public enum BrathPose: Equatable {
     case run(frame: Int), eat(frame: Int), squint, hop(frame: Int)
     case idle(frame: Int), play(kind: BrathPlayKind, frame: Int)
 
+    case lookLeft, lookRight, ear, sniff(frame: Int), crouch, airborne, walk(frame: Int)
+
     case lie, fallAsleep(frame: Int), sleep(frame: Int), wake(frame: Int)
 
     public var frameCount: Int {
         switch self {
-        case .run: return 4
+        case .run, .walk: return 4
         case .eat, .hop, .play, .fallAsleep, .wake: return 3
-        case .idle, .sleep: return 2
-        case .squint, .lie: return 1
+        case .idle, .sleep, .sniff: return 2
+        case .squint, .lie, .lookLeft, .lookRight, .ear, .crouch, .airborne: return 1
         }
     }
 
     public func atFrame(_ frame: Int) -> BrathPose {
         let index = (frame % frameCount + frameCount) % frameCount
         switch self {
+        case .walk: return .walk(frame: index)
+        case .sniff: return .sniff(frame: index)
         case .run: return .run(frame: index)
         case .eat: return .eat(frame: index)
         case .hop: return .hop(frame: index)
@@ -30,13 +34,13 @@ public enum BrathPose: Equatable {
         case .fallAsleep: return .fallAsleep(frame: index)
         case .sleep: return .sleep(frame: index)
         case .wake: return .wake(frame: index)
-        case .squint, .lie: return self
+        case .squint, .lie, .lookLeft, .lookRight, .ear, .crouch, .airborne: return self
         }
     }
 
     public var isPlayful: Bool {
         switch self {
-        case .run, .play: return true
+        case .run, .play, .walk, .airborne, .crouch: return true
         default: return false
         }
     }
@@ -61,8 +65,8 @@ public enum BrathPose: Equatable {
 
     fileprivate var frame: Int {
         switch self {
-        case .run(let frame), .eat(let frame), .hop(let frame), .idle(let frame), .play(_, let frame), .fallAsleep(let frame), .sleep(let frame), .wake(let frame): return frame
-        case .squint, .lie: return 0
+        case .walk(let frame), .sniff(let frame), .run(let frame), .eat(let frame), .hop(let frame), .idle(let frame), .play(_, let frame), .fallAsleep(let frame), .sleep(let frame), .wake(let frame): return frame
+        case .squint, .lie, .lookLeft, .lookRight, .ear, .crouch, .airborne: return 0
         }
     }
 }
@@ -334,6 +338,7 @@ private struct SpriteArt {
 public func brathSprite(_ pose: BrathPose) -> PixelSprite {
     let art = SpriteArt()
     switch pose.atFrame(pose.frame) {
+    case .lookLeft, .lookRight, .ear, .sniff, .crouch, .airborne, .walk: return BrathPixelArt.sprite(pose.atFrame(pose.frame))
     case .run(let frame): return art.run(frame)
     case .hop(let frame): return art.hop(frame)
     case .eat(let frame): return art.eat(frame)

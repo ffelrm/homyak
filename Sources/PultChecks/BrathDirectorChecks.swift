@@ -7,211 +7,214 @@ import BrathApp
 
 @MainActor
 func brathDirectorChecks() throws {
-    let d = BrathDirector(now: 0, peek: BrathPeek(random: { 0 }))
-    let start = d.tick(now: 0, idleSeconds: 0, locked: false)
-    check(start.contains(.peek(.right)) && start.contains(.pose(.idle(frame: 0))), "С запуска сидит в правом крыле")
-    let reaction = BrathDirector(now: 0)
+    let pixels = Dictionary(uniqueKeysWithValues: BrathFrames.poses.map { (String(describing: $0), brathSprite($0).pixels) })
+    for random in [0.0, 0.5, 1.0] {
+        let d = BrathDirector(now: 0, peek: BrathPeek(random: { random }))
+        var majorStarts: [(Double, BrathRoutine)] = []
+        var lastMajor: Double = -1
+        var lastMinor: Double = 0
+        var lastVisibleChange = 0.0
+        var priorScene = d.scene
+        for step in 0...6000 {
+            let time = Double(step) / 10
+            _ = d.tick(now: time, idleSeconds: 0, locked: false)
+            let scene = d.scene
+            if pixels[String(describing: scene.pose)] != pixels[String(describing: priorScene.pose)] || scene.centerX != priorScene.centerX || scene.lift != priorScene.lift || scene.mirrored != priorScene.mirrored || scene.hidden != priorScene.hidden {
+                lastVisibleChange = time
+            }
+            check(time - lastVisibleChange <= 8.101, "Фактические пиксели или положение меняются не реже раза в 8 секунд")
+            priorScene = scene
+            if d.majorStarted != lastMajor, let kind = d.lastMajor {
+                majorStarts.append((d.majorStarted, kind))
+                lastMajor = d.majorStarted
+            }
+            check(d.minorStarted - lastMinor <= 8.101, "Мелкое действие не реже раза в 8 секунд")
+            if d.minorStarted != lastMinor {
+                check([.lookLeft, .lookRight, .ear, .sniff, .quickGroom].contains(d.scene.routine), "Старт мелкого действия подтверждён сценой")
+            }
+            lastMinor = d.minorStarted
+            check(time - lastMinor <= 8.101, "В бодрствовании нет долгой неподвижности")
+        }
+        check((20...60.1).contains(majorStarts.first?.0 ?? -1), "Первое крупное действие через 20–60 секунд")
+        for (a, b) in zip(majorStarts, majorStarts.dropFirst()) {
+            check(a.1 != b.1, "Мешок не повторяет крупное действие подряд")
+            check((20...60.1).contains(b.0 - a.0), "Крупные действия через 20–60 секунд")
+        }
+    }
+    let sleeper = BrathDirector(now: 0, peek: BrathPeek(random: { 0.5 }))
+    _ = sleeper.tick(now: 119.9, idleSeconds: 119.9, locked: false)
+    check(sleeper.scene.routine != .sleep && sleeper.scene.routine != .fallAsleep, "До 120 секунд бодрствует")
+    _ = sleeper.tick(now: 120, idleSeconds: 120, locked: false)
+    expectEqual(sleeper.scene.routine, .fallAsleep)
+    _ = sleeper.tick(now: 121, idleSeconds: 121, locked: false)
+    let first = try require(sleeper.scene.letters.first)
+    _ = sleeper.tick(now: 121.5, idleSeconds: 121.5, locked: false)
+    let second = try require(sleeper.scene.letters.first)
+    check(second.y < first.y && second.x > first.x, "Буквы поднимаются вправо")
+    check(sleeper.scene.mirrored && sleeper.scene.extent == 56, "Спит головой вправо")
+    _ = sleeper.tick(now: 122, idleSeconds: 0, locked: false)
+    expectEqual(sleeper.scene.routine, .wake)
+    let d = BrathDirector(now: 0, peek: BrathPeek(random: { 0.5 }))
+    _ = d.tick(now: 0, idleSeconds: 0, locked: false)
+    _ = d.hover(true, at: 1)
+    _ = d.tick(now: 1.4, idleSeconds: 0, locked: false)
+    check(d.scene.centerX + 16 <= 0 && d.scene.extent == -24, "Наведение загоняет в норку за 0,4 секунды")
+    _ = d.hover(false, at: 2)
+    _ = d.tick(now: 2.39, idleSeconds: 0, locked: false)
+    expectEqual(d.scene.extent, -24)
+    _ = d.tick(now: 2.4, idleSeconds: 0, locked: false)
+    expectEqual(d.scene.routine, .emerge)
+    _ = d.hover(true, at: 2.8)
+    _ = d.tick(now: 3.2, idleSeconds: 0, locked: false)
+    expectEqual(d.scene.extent, -24)
+    check(!d.handle(.copied, at: 3.3).contains(.glow(.eat)), "В норке свечение выключено")
+    let emerging = BrathDirector(now: 0, peek: BrathPeek(random: { 0.5 }))
+    _ = emerging.hover(true, at: 1)
+    _ = emerging.hover(false, at: 2)
+    _ = emerging.tick(now: 2.4, idleSeconds: 0, locked: false)
+    _ = emerging.tick(now: 3.6, idleSeconds: 0, locked: false)
+    check(emerging.scene.centerX > -2, "После 0,5 секунды носа и 0,6 головы начинается выход")
+    _ = emerging.handle(.copied, at: 3.6)
+    let emergeReaction = emerging.tick(now: 3.9, idleSeconds: 0, locked: false)
+    check(emerging.scene.routine == .eat && emergeReaction.contains(.glow(.eat)), "Во время выглядывания событие возвращает на место и запускает реакцию")
+    for routine in BrathRoutine.allCases {
+        for step in 0..<80 {
+            let scene = routine.scene(elapsed: Double(step) / 10, reduceMotion: true)
+            expectEqual(scene.centerX, BrathScene.restX)
+            expectEqual(scene.lift, 0)
+            check(scene.letters.count <= 1, "Без движения не больше одной неподвижной z")
+        }
+    }
+    let reduced = BrathDirector(now: 0, peek: BrathPeek(random: { 0 }))
+    reduced.reduceMotion = true
+    for step in 0...1300 {
+        _ = reduced.tick(now: Double(step) / 10, idleSeconds: 0, locked: false)
+        check(reduced.scene.routine != .burrow && reduced.scene.centerX == BrathScene.restX, "Без движения нет норки и прогулки")
+    }
+    _ = reduced.hover(true, at: 131)
+    check(reduced.scene.hidden && reduced.scene.extent == -24, "Без движения наведение сразу скрывает")
+    let reaction = BrathDirector(now: 0, peek: BrathPeek(random: { 0 }), peekImmediately: true)
     _ = reaction.tick(now: 0, idleSeconds: 0, locked: false)
-    expectEqual(reaction.handle(.snapped, at: 1), [.pose(.squint), .glow(.snap)])
-    expectEqual(reaction.handle(.copied, at: 1.1), [])
-    expectEqual(reaction.tick(now: 1.999, idleSeconds: 0, locked: false), [])
-    expectEqual(reaction.tick(now: 2, idleSeconds: 0, locked: false), [.pose(.idle(frame: 0))])
-    expectEqual(d.tick(now: 179.999, idleSeconds: 0, locked: false), [])
-    expectEqual(d.tick(now: 180, idleSeconds: 0, locked: false), [.pose(.run(frame: 0))])
-    expectEqual(d.tick(now: 184.999, idleSeconds: 0, locked: false), [])
-    expectEqual(d.tick(now: 185, idleSeconds: 0, locked: false), [.pose(.idle(frame: 0))])
-    expectEqual(d.tick(now: 365, idleSeconds: 0, locked: false), [.pose(.play(kind: .tumble, frame: 0))])
-    expectEqual(d.tick(now: 370, idleSeconds: 0, locked: false), [.pose(.idle(frame: 0))])
-    expectEqual(d.tick(now: 550, idleSeconds: 0, locked: false), [.pose(.play(kind: .groom, frame: 0))])
-    expectEqual(d.tick(now: 555, idleSeconds: 0, locked: false), [.pose(.idle(frame: 0))])
-    let high = BrathDirector(now: 0, peek: BrathPeek(random: { 1 }))
-    _ = high.tick(now: 0, idleSeconds: 0, locked: false)
-    expectEqual(high.tick(now: 359.999, idleSeconds: 0, locked: false), [])
-    expectEqual(high.tick(now: 360, idleSeconds: 0, locked: false), [.pose(.run(frame: 0))])
-    expectEqual(high.tick(now: 369.999, idleSeconds: 0, locked: false), [])
-    expectEqual(high.tick(now: 370, idleSeconds: 0, locked: false), [.pose(.idle(frame: 0))])
-    brathSleepChecks()
-    brathHoverChecks()
-    try brathHomeChecks()
-    let animated: [BrathPose] = [.run(frame: 0), .eat(frame: 0), .hop(frame: 0), .play(kind: .tumble, frame: 0), .play(kind: .groom, frame: 0)]
-    for pose in animated {
-        for tick in 0..<(pose.frameCount * 3) {
-            let elapsed = Double(tick) / 10
-            expectEqual(NotchWindow.animationPose(pose, elapsed: elapsed, reduceMotion: false), pose.atFrame(tick))
-            expectEqual(NotchWindow.animationPose(pose, elapsed: elapsed + 0.099, reduceMotion: false), pose.atFrame(tick))
+    _ = reaction.tick(now: 0.4, idleSeconds: 0, locked: false)
+    _ = reaction.tick(now: 1, idleSeconds: 0, locked: false)
+    check(!reaction.handle(.snapped, at: 1).contains(.glow(.snap)), "Реакция ждёт возвращения из норки")
+    let cues = reaction.tick(now: 1.3, idleSeconds: 0, locked: false)
+    expectEqual(reaction.scene.centerX, BrathScene.restX)
+    check(cues.contains(.glow(.snap)), "После возвращения жмурится со свечением")
+    check(reaction.handle(.copied, at: 1.4).isEmpty, "Снимок подавляет копирование")
+    let tour = BrathDirector(now: 0, peek: BrathPeek(random: { 0.5 }))
+    _ = tour.handle(.tour, at: 0)
+    let expectedTour: [BrathRoutine] = [.idle, .lookLeft, .lookRight, .ear, .sniff, .burrow, .walk, .jumps, .tumble, .groom, .eat, .squint, .layoutHop, .fallAsleep, .sleep, .wake]
+    var seen: [BrathRoutine] = [.idle]
+    var glows = 0
+    var finished: Double?
+    for step in 1...600 {
+        let time = Double(step) / 10
+        let cues = tour.tick(now: time, idleSeconds: 0, locked: false)
+        if !tour.isTouring { finished = time; break }
+        if seen.last != tour.scene.routine { seen.append(tour.scene.routine) }
+        glows += cues.filter { if case .glow = $0 { return true }; return false }.count
+    }
+    expectEqual(seen, expectedTour)
+    check(finished != nil && finished! <= 60 && glows == 2, "Показ заканчивается за минуту, два свечения")
+    expectEqual(tour.scene.routine, .idle)
+    let interrupted = BrathDirector(now: 0, peek: BrathPeek(random: { 0 }))
+    _ = interrupted.tick(now: 19.6, idleSeconds: 0, locked: false)
+    _ = interrupted.handle(.tour, at: 19.7)
+    var tourEnded: Double?
+    for step in 197...900 {
+        let time = Double(step) / 10
+        _ = interrupted.tick(now: time, idleSeconds: 0, locked: false)
+        if !interrupted.isTouring && tourEnded == nil { tourEnded = time }
+        if let end = tourEnded, time < end + 20 {
+            expectEqual(interrupted.majorStarted, -1)
         }
     }
-    let reducedMotion: [(BrathPose, BrathPose)] = [
-        (.run(frame: 2), .idle(frame: 0)),
-        (.play(kind: .tumble, frame: 2), .idle(frame: 0)),
-        (.play(kind: .groom, frame: 2), .idle(frame: 0)),
-        (.eat(frame: 2), .eat(frame: 0)),
-        (.hop(frame: 2), .hop(frame: 0)),
-        (.idle(frame: 1), .idle(frame: 0)),
-        (.lie, .lie),
-        (.sleep(frame: 1), .sleep(frame: 0)),
-        (.squint, .squint),
-        (.fallAsleep(frame: 2), .fallAsleep(frame: 0)),
-        (.wake(frame: 2), .wake(frame: 0))
-    ]
-    for (pose, expected) in reducedMotion {
-        for elapsed in [0.0, 0.1, 0.5, 1, 4, 100] {
-            expectEqual(NotchWindow.animationPose(pose, elapsed: elapsed, reduceMotion: true), expected)
-            expectEqual(StatusFallback.animationPose(pose, elapsed: elapsed, reduceMotion: true), expected)
-        }
-    }
-    for (time, frame) in [(0.0, 0), (0.499, 0), (0.5, 1), (0.999, 1), (1, 0)] {
-        expectEqual(NotchWindow.animationPose(.sleep(frame: 0), elapsed: time, reduceMotion: false), .sleep(frame: frame))
-        expectEqual(StatusFallback.animationPose(.sleep(frame: 0), elapsed: time, reduceMotion: false), .sleep(frame: frame))
-    }
-    expectEqual(NotchWindow.animationPose(.idle(frame: 0), elapsed: 3.8, reduceMotion: false), .idle(frame: 1))
-    expectEqual(NotchWindow.animationPose(.idle(frame: 0), elapsed: 4, reduceMotion: false), .idle(frame: 0))
-    for pose in [BrathPose.fallAsleep(frame: 0), .wake(frame: 0)] {
-        expectEqual(NotchWindow.animationPose(pose, elapsed: 0.4, reduceMotion: false), pose.atFrame(2))
-        expectEqual(NotchWindow.animationPose(pose, elapsed: 0.7, reduceMotion: false), pose.atFrame(2))
-    }
-    let run = BrathPose.run(frame: 0)
-    let runStart = NotchWindow.spriteFrame(run, elapsed: 0, reduceMotion: false, notchWidth: 185, side: .right)
-    let runMoved = NotchWindow.spriteFrame(run, elapsed: 0.8, reduceMotion: false, notchWidth: 185, side: .right)
-    check(runStart.minX != runMoved.minX, "Пробежка перемещает Brath по крылу")
-    expectEqual(NotchWindow.spriteFrame(run, elapsed: 0, reduceMotion: true, notchWidth: 185, side: .right),
-                NotchWindow.spriteFrame(run, elapsed: 0.8, reduceMotion: true, notchWidth: 185, side: .right))
-    let notch = CGRect(x: 0, y: 0, width: 185, height: 32)
-    let shape = BrathGeometry.compactPath(notch: notch)
-    for tick in 0..<16 {
-        let elapsed = Double(tick) / 10
-        let current = NotchWindow.animationPose(run, elapsed: elapsed, reduceMotion: false)
-        let pixels = brathSprite(current).pixels
-        let ink = pixels.enumerated().reduce(CGRect.null) { bounds, row in
-            row.element.enumerated().reduce(bounds) { result, cell in
-                cell.element < 0 ? result : result.union(CGRect(x: cell.offset * 2, y: row.offset * 2, width: 2, height: 2))
-            }
-        }
-        let placement = NotchWindow.spriteFrame(run, elapsed: elapsed, reduceMotion: false, notchWidth: notch.width, side: .right)
-        let bounds = ink.offsetBy(dx: placement.minX, dy: placement.minY)
-        var clearance = bounds.minX - notch.maxX >= 3
-        for x in [bounds.minX, bounds.maxX] {
-            for y in [bounds.minY, bounds.maxY] {
-                for step in 0..<32 {
-                    let angle = CGFloat(step) * .pi / 16
-                    if !shape.contains(CGPoint(x: x + cos(angle) * 3, y: y + sin(angle) * 3)) { clearance = false }
-                }
-            }
-        }
-        check(clearance, "Пробежка сохраняет отступ от формы ≥3 точки")
-    }
-    check(BrathPanel.overlayLevel.rawValue > NSWindow.Level.mainMenu.rawValue)
-    let frame = CGRect(x: 0, y: 0, width: 1728, height: 1117)
-    let left = CGRect(x: 0, y: 1085, width: 771.5, height: 32)
-    let right = CGRect(x: 956.5, y: 1085, width: 771.5, height: 32)
-    expectEqual(BrathPresence.notch(frame: frame, left: nil, right: nil), nil)
-    let detectedNotch = try require(BrathPresence.notch(frame: frame, left: left, right: right))
-    expectEqual(detectedNotch, CGRect(x: 771.5, y: 1085, width: 185, height: 32))
-    expectEqual(NotchWindow.windowFrame(notch: detectedNotch, side: nil), CGRect(x: 771.5, y: 1085, width: 185, height: 32))
-    expectEqual(NotchWindow.windowFrame(notch: detectedNotch, side: .left), CGRect(x: 730, y: 1085, width: 226.5, height: 32))
-    expectEqual(NotchWindow.windowFrame(notch: detectedNotch, side: .right), CGRect(x: 771.5, y: 1085, width: 226.5, height: 32))
-    for side: BrathSide? in [nil, .left, .right] {
-        let target = NotchWindow.windowFrame(notch: detectedNotch, side: side)
-        expectEqual(target.maxY, frame.maxY)
-        expectEqual(target.height, 32)
-        check(target.width <= detectedNotch.width + BrathGeometry.wingWidth)
-        expectEqual(BrathPanel.unconstrainedFrame(target), target)
-    }
-    check(BrathGlow(device: nil) == nil, "Без Metal свечение необязательно")
-}
-
-@MainActor private func brathSleepChecks() {
-    let d = BrathDirector(now: 0)
-    _ = d.tick(now: 0, idleSeconds: 0, locked: false)
-    expectEqual(d.tick(now: 119.999, idleSeconds: 119.999, locked: false), [])
-    expectEqual(d.tick(now: 120, idleSeconds: 120, locked: false), [.pose(.fallAsleep(frame: 0))])
-    expectEqual(d.tick(now: 120.5, idleSeconds: 120.5, locked: false), [.pose(.sleep(frame: 0))])
-    expectEqual(d.tick(now: 10_000, idleSeconds: 10_000, locked: false), [])
-    expectEqual(d.tick(now: 10_001, idleSeconds: 0, locked: false), [.pose(.wake(frame: 0))])
-    expectEqual(d.tick(now: 10_001.8, idleSeconds: 0.8, locked: false), [.pose(.idle(frame: 0))])
-    for event in [BrathEvent.copied, .snapped, .layoutFixed] {
-        let sleeper = BrathDirector(now: 0)
-        _ = sleeper.tick(now: 120, idleSeconds: 120, locked: false)
-        let cues = sleeper.handle(event, at: 121)
+    _ = tour.handle(.tour, at: 71)
+    _ = tour.hover(true, at: 72)
+    check(!tour.isTouring, "Наведение прерывает показ")
+    _ = tour.tick(now: 73, idleSeconds: 0, locked: true)
+    expectEqual(tour.handle(.copied, at: 74), [])
+    check(tour.tick(now: 75, idleSeconds: 0, locked: false).contains(.show), "После разблокировки снова виден")
+    for event: BrathEvent in [.copied, .snapped, .layoutFixed] {
+        let waking = BrathDirector(now: 0, peek: BrathPeek(random: { 0.5 }))
+        _ = waking.tick(now: 120, idleSeconds: 120, locked: false)
+        _ = waking.tick(now: 121, idleSeconds: 121, locked: false)
+        expectEqual(waking.scene.routine, .sleep)
+        let cues = waking.handle(event, at: 122)
         switch event {
-        case .copied: check(cues.contains(.pose(.eat(frame: 0))) && cues.contains(.glow(.eat)))
-        case .snapped: check(cues.contains(.pose(.squint)) && cues.contains(.glow(.snap)))
-        case .layoutFixed: check(cues.contains(.pose(.hop(frame: 0))))
-        case .quit: break
+        case .copied:
+            expectEqual(waking.scene.routine, .eat)
+            check(cues.contains(.glow(.eat)), "Копирование будит со свечением")
+        case .snapped:
+            expectEqual(waking.scene.routine, .squint)
+            check(cues.contains(.glow(.snap)), "Снимок будит со свечением")
+        case .layoutFixed:
+            expectEqual(waking.scene.routine, .layoutHop)
+            check(!cues.contains(.glow(.eat)) && !cues.contains(.glow(.snap)), "Раскладка будит без свечения")
+        default: break
         }
-        expectEqual(sleeper.tick(now: 123, idleSeconds: 123, locked: false), [.pose(.idle(frame: 0))])
-        expectEqual(sleeper.tick(now: 240.999, idleSeconds: 240.999, locked: false), [])
-        expectEqual(sleeper.tick(now: 241, idleSeconds: 241, locked: false), [.pose(.fallAsleep(frame: 0))])
+        _ = waking.tick(now: 124, idleSeconds: 124, locked: false)
+        check(waking.scene.routine != .sleep && waking.scene.routine != .fallAsleep && waking.scene.letters.isEmpty, "После реакции возвращается к бодрствованию")
     }
-    for invalid in [Double.nan, .infinity, -.infinity, -1] {
-        let sleeper = BrathDirector(now: 0)
-        _ = sleeper.tick(now: 120, idleSeconds: 120, locked: false)
-        expectEqual(sleeper.tick(now: 121, idleSeconds: invalid, locked: false), [.pose(.wake(frame: 0))])
-        expectEqual(sleeper.tick(now: 122, idleSeconds: invalid, locked: false), [.pose(.idle(frame: 0))])
-        expectEqual(sleeper.tick(now: 123, idleSeconds: invalid, locked: false), [])
+    try brathHomeChecks()
+    let notch = CGRect(x: 771.5, y: 1085, width: 185, height: 32)
+    for side: BrathSide? in [nil, .left, .right] {
+        expectEqual(NotchWindow.windowFrame(notch: notch, side: side), CGRect(x: 892.5, y: 1085, width: 156, height: 32))
     }
-    let locked = BrathDirector(now: 0, peek: BrathPeek(random: { 0 }))
-    _ = locked.tick(now: 0, idleSeconds: 0, locked: false)
-    check(locked.tick(now: 1, idleSeconds: 0, locked: true).contains(.hide))
-    expectEqual(locked.handle(.copied, at: 2), [])
-    let unlocked = locked.tick(now: 1000, idleSeconds: 0, locked: false)
-    check(unlocked.contains(.show) && unlocked.contains(.peek(.right)))
-    check(!unlocked.contains(.pose(.run(frame: 0))), "Блокировка не запускает отложенную игру")
-    expectEqual(locked.handle(.quit, at: 1001), [])
-    expectEqual(locked.tick(now: .nan, idleSeconds: 0, locked: false), [])
-    var reads: [(CGEventSourceStateID, CGEventType)] = []
-    expectEqual(BrathPresence.idleSeconds(using: { state, event in reads.append((state, event)); return 301 }), 301)
-    expectEqual(reads.count, 1)
-    expectEqual(reads.first?.0, .combinedSessionState)
-    expectEqual(reads.first?.1.rawValue, UInt32.max)
-}
-
-@MainActor private func brathHoverChecks() {
-    let d = BrathDirector(now: 0)
-    _ = d.tick(now: 0, idleSeconds: 0, locked: false)
-    expectEqual(d.hover(true, at: 1), [.hideBehindNotch])
-    expectEqual(d.tick(now: 10, idleSeconds: 0, locked: false), [])
-    _ = d.hover(false, at: 11)
-    expectEqual(d.tick(now: 11.399, idleSeconds: 0, locked: false), [])
-    expectEqual(d.tick(now: 11.4, idleSeconds: 0, locked: false), [.peek(.right)])
-    _ = d.hover(true, at: 12)
-    _ = d.hover(false, at: 13)
-    expectEqual(d.hover(true, at: 13.399), [])
-    expectEqual(d.tick(now: 14, idleSeconds: 0, locked: false), [])
-    let event = d.handle(.snapped, at: 15)
-    check(!event.contains(.peek(.right)) && !event.contains(.glow(.snap)), "Событие не раскрывает крыло под мышью")
-    _ = d.hover(false, at: 16)
-    expectEqual(d.tick(now: 16.4, idleSeconds: 0, locked: false), [.peek(.right), .pose(.idle(frame: 0))])
-    let notch = CGRect(x: 772, y: 1085, width: 185, height: 32)
-    let wing = CGPoint(x: notch.maxX + 20, y: notch.maxY - 16)
+    check(!NotchWindow.containsWing(location: CGPoint(x: 900, y: 1100), notch: notch), "Вырез не зона наведения")
+    check(NotchWindow.containsWing(location: CGPoint(x: 1020, y: 1100), notch: notch, extent: 84), "Наведение учитывает прогулку")
+    let hoverDirector = BrathDirector(now: 0, peek: BrathPeek(random: { 0 }))
     let window = NotchWindow(notch: notch)
-    window.apply(.peek(.right), now: 0)
-    var hoverNow: TimeInterval = 20
-    window.onHover = { inside in
-        for cue in d.hover(inside, at: hoverNow) { window.apply(cue, now: hoverNow) }
+    defer { window.close() }
+    var hoverTime = 0.0
+    func apply(_ cues: [BrathCue]) { for cue in cues { window.apply(cue, now: hoverTime) } }
+    window.onHover = { inside in apply(hoverDirector.hover(inside, at: hoverTime)) }
+    apply(hoverDirector.tick(now: hoverTime, idleSeconds: 0, locked: false))
+    func poll(_ x: CGFloat, _ time: Double) {
+        hoverTime = time
+        window.pollHover(location: CGPoint(x: x, y: 1100), now: time)
+        apply(hoverDirector.tick(now: time, idleSeconds: 0, locked: false))
     }
-    window.pollHover(location: wing, now: 20)
-    expectEqual(window.frame, NotchWindow.windowFrame(notch: notch, side: nil))
-    check(window.ignoresMouseEvents, "Свёрнутое окно сразу пропускает мышь")
-    for time in stride(from: 20.25, through: 23, by: 0.25) {
-        hoverNow = time
-        window.pollHover(location: wing, now: time)
+    poll(900, 0.1)
+    check(window.ignoresMouseEvents && hoverDirector.scene.routine == .idle, "Над вырезом мышь проходит и не прячет")
+    poll(975, 1)
+    check(window.ignoresMouseEvents && hoverDirector.scene.routine == .hide, "pollHover сразу освобождает мышь и прячет")
+    poll(975, 1.4)
+    expectEqual(hoverDirector.scene.extent, -24)
+    poll(975, 2)
+    check(hoverDirector.hoverReturnDeadline == nil && window.ignoresMouseEvents, "Удержание мыши сохраняет норку")
+    poll(1100, 3)
+    poll(975, 3.4)
+    check(hoverDirector.hoverReturnDeadline == nil && hoverDirector.scene.routine == .hide, "Возврат в срок выхода отменяет выглядывание")
+    poll(1100, 4)
+    poll(1100, 4.4)
+    expectEqual(hoverDirector.scene.routine, .emerge)
+    poll(1100, 6)
+    check(hoverDirector.scene.routine != .hide && window.ignoresMouseEvents, "После ухода выходит, мышь вне шторки проходит")
+    let cancellations = BrathDirector(now: 0, peek: BrathPeek(random: { 0 }), peekImmediately: true)
+    var starts = 0
+    var cancelled = 0
+    var priorStart = -1.0
+    var priorKind: BrathRoutine?
+    for step in 0...6000 {
+        let time = Double(step) / 10
+        _ = cancellations.tick(now: time, idleSeconds: 0, locked: false)
+        if cancellations.majorStarted != priorStart {
+            check(cancellations.lastMajor != priorKind, "Прерывания не приводят к повтору крупного действия")
+            priorStart = cancellations.majorStarted
+            priorKind = cancellations.lastMajor
+            starts += 1
+        }
+        if starts >= 5 && cancelled < 30 && cancellations.scene.routine == .ear {
+            if cancelled % 2 == 0 {
+                _ = cancellations.hover(true, at: time)
+                _ = cancellations.hover(false, at: time)
+            } else { _ = cancellations.handle(.snapped, at: time) }
+            cancelled += 1
+        }
     }
-    expectEqual(d.tick(now: 23, idleSeconds: 0, locked: false), [])
-    let outside = CGPoint(x: notch.midX, y: notch.midY)
-    hoverNow = 23.25
-    window.pollHover(location: outside, now: hoverNow)
-    expectEqual(d.tick(now: 23.649, idleSeconds: 0, locked: false), [])
-    expectEqual(d.tick(now: 23.65, idleSeconds: 0, locked: false), [.peek(.right)])
-    window.apply(.peek(.right), now: 23.65)
-    hoverNow = 24
-    window.pollHover(location: wing, now: hoverNow)
-    hoverNow = 24.25
-    window.pollHover(location: outside, now: hoverNow)
-    hoverNow = 24.65
-    window.pollHover(location: wing, now: hoverNow, force: true)
-    expectEqual(d.tick(now: 24.65, idleSeconds: 0, locked: false), [])
-    check(window.ignoresMouseEvents, "Возврат мыши отменяет появление даже в момент срока")
-    check(!NotchWindow.containsWing(location: CGPoint(x: notch.midX, y: notch.midY), notch: notch), "Сам вырез не зона наведения")
-    window.close()
+    expectEqual(cancelled, 30)
+    check(starts >= 10, "После многократной отмены подготовки мешок продолжает работать")
+    check(BrathPanel.overlayLevel.rawValue > NSWindow.Level.mainMenu.rawValue)
 }

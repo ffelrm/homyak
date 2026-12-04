@@ -17,8 +17,12 @@ public struct BrathPeek: Codable {
     }
 
     public mutating func next(now: TimeInterval) -> TimeInterval {
-        now + 180 + sample() * 180
+        now + 20 + sample() * 40
     }
+
+    public func minorInterval() -> TimeInterval { 3 + sample() * 5 }
+
+    public func index(count: Int) -> Int { min(count - 1, Int(sample() * Double(count))) }
 
     public func duration() -> TimeInterval { 5 + sample() * 5 }
 

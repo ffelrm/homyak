@@ -5,12 +5,11 @@ import BrathArt
 public final class StatusFallback {
     private var item: NSStatusItem?
     private var pose: BrathPose = .idle(frame: 0)
+    private var scenePose: BrathPose?
     private var poseStart: TimeInterval = 0
     private var images: [String: NSImage] = [:]
-    private var lastFrame: TimeInterval = -.infinity
-    public var reduceMotion = false {
-        didSet { lastFrame = -.infinity }
-    }
+    private var appliedPose: BrathPose?
+    public var reduceMotion = false
 
     public init() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -30,19 +29,19 @@ public final class StatusFallback {
 
     public func apply(_ cue: BrathCue, now: TimeInterval) {
         switch cue {
-        case .pose(let pose): self.pose = pose; poseStart = now; lastFrame = -.infinity
+        case .scene(let scene): scenePose = scene.pose
+        case .pose(let pose): self.pose = pose; scenePose = nil; poseStart = now
         case .hide: item?.isVisible = false
-        case .show: item?.isVisible = true; lastFrame = -.infinity
+        case .show: item?.isVisible = true
         case .glow, .peek, .hideBehindNotch: break
         }
     }
 
     public func animate(now: TimeInterval) {
         guard let item, item.isVisible else { return }
-        let rate = pose.animationRate
-        guard !lastFrame.isFinite || Int(now * rate) != Int(lastFrame * rate) else { return }
-        lastFrame = now
-        let current = Self.animationPose(pose, elapsed: now - poseStart, reduceMotion: reduceMotion)
+        let current = scenePose ?? Self.animationPose(pose, elapsed: now - poseStart, reduceMotion: reduceMotion)
+        guard current != appliedPose else { return }
+        appliedPose = current
         let key = String(describing: current)
         if images[key] == nil { images[key] = Self.icon(pose: current) }
         item.button?.image = images[key]

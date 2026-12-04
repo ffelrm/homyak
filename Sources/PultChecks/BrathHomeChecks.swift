@@ -17,6 +17,24 @@ func brathHomeChecks() throws {
     check(BrathPresence.notch(frame: external, left: nil, right: nil) == nil)
     check(BrathPresence.notch(frame: builtIn, left: CGRect(x: 0, y: 1085, width: 771.5, height: 32), right: nil) == nil)
 
+    for (reported, expected): (CGFloat, CGFloat) in [(40, 32), (32, 32), (30, 30)] {
+        let left = CGRect(x: 0, y: builtIn.maxY - reported, width: 771.5, height: reported)
+        let right = CGRect(x: 956.5, y: builtIn.maxY - reported, width: 771.5, height: reported)
+        let detected = try require(BrathPresence.notch(frame: builtIn, left: left, right: right))
+        expectEqual(detected, CGRect(x: 771.5, y: builtIn.maxY - expected, width: 185, height: expected))
+        let window = NotchWindow.windowFrame(notch: detected)
+        expectEqual(window.maxY, builtIn.maxY)
+        expectEqual(window.height, expected)
+        let local = CGRect(x: detected.minX - window.minX, y: 0, width: detected.width, height: detected.height)
+        for extent: CGFloat in [-24, 0, 20, 41.5, 56, 84] {
+            let shape = BrathGeometry.shadePath(notch: local, extent: extent)
+            expectEqual(shape.boundingBoxOfPath.minY, 0)
+            expectEqual(shape.boundingBoxOfPath.maxY, expected)
+        }
+        check(NotchWindow.containsWing(location: CGPoint(x: detected.maxX + 10, y: builtIn.maxY - expected + 0.5), notch: detected), "Наведение внутри ограниченной высоты")
+        check(!NotchWindow.containsWing(location: CGPoint(x: detected.maxX + 10, y: builtIn.maxY - expected - 0.5), notch: detected), "Ниже ограниченной высоты наведения нет")
+    }
+
     let director = BrathDirector(now: 0, peek: BrathPeek(random: { 0 }))
     _ = director.tick(now: 0, idleSeconds: 0, locked: false)
     check(director.hover(true, at: 1).contains(.hideBehindNotch))
@@ -34,7 +52,7 @@ func brathHomeChecks() throws {
     expectEqual(director.screensChanged(at: 12), [.hide])
     check(!director.tick(now: 13, idleSeconds: 0, locked: true).contains(.show))
 
-    let menuDirector = BrathDirector(now: 0)
+    let menuDirector = BrathDirector(now: 0, peek: BrathPeek(random: { 0.5 }))
     _ = menuDirector.tick(now: 0, idleSeconds: 0, locked: false)
     check(menuDirector.tick(now: 120, idleSeconds: 120, locked: false).contains(.pose(.fallAsleep(frame: 0))))
     check(menuDirector.tick(now: 121, idleSeconds: 121, locked: false).contains(.pose(.sleep(frame: 0))))

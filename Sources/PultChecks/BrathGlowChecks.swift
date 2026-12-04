@@ -34,13 +34,13 @@ func brathMeasureGlow() throws {
     guard let glow = BrathGlow(device: MTLCreateSystemDefaultDevice() ?? MTLCopyAllDevices().first) else {
         throw GlowMeasurementError.unavailable("Metal недоступен для проверки свечения")
     }
-    let contour = NSBezierPath(cgPath: BrathGeometry.compactPath(notch: CGRect(x: 771.5, y: 0, width: 185, height: 32)))
+    let contour = NSBezierPath(cgPath: BrathGeometry.shadePath(notch: CGRect(x: 771.5, y: 0, width: 185, height: 32), extent: 41.5))
     var transform = CGAffineTransform(translationX: -414, y: 0)
     let shape = try require(contour.cgPath.copy(using: &transform))
     let origin = CGPoint(x: 414, y: 0)
     let corner = try lowerCorner(contour)
     let probes: [(String, CGPoint, CGVector)] = [
-        ("straight", CGPoint(x: 771.5, y: contour.bounds.maxY), CGVector(dx: 0, dy: 1)),
+        ("straight", CGPoint(x: 947, y: contour.bounds.maxY), CGVector(dx: 0, dy: 1)),
         ("corner", corner.0, corner.1)
     ]
     let distances = [0, 1, 2, 4, 6, 8, 12]

@@ -1,7 +1,7 @@
 import Foundation
 
 public enum BrathEvent: String, CaseIterable {
-    case copied, snapped, layoutFixed, quit
+    case copied, snapped, layoutFixed, quit, tour
 }
 
 public extension BrathEvent {

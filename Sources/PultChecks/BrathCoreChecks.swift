@@ -13,9 +13,9 @@ func brathCoreChecks() {
 
     var low = BrathPeek(random: { 0 })
     var high = BrathPeek(random: { 0.999 })
-    expectEqual(low.next(now: 0), 180)
-    expectEqual(low.next(now: 20), 200)
-    check((359..<360).contains(high.next(now: 0)))
+    expectEqual(low.next(now: 0), 20)
+    expectEqual(low.next(now: 20), 40)
+    check((59..<60).contains(high.next(now: 0)))
     expectEqual(low.duration(), 5)
     check((9.99...10).contains(high.duration()))
 }
@@ -37,13 +37,13 @@ func brathCoreBoundaryChecks() throws {
     }
     expectEqual(restoredGate.react(to: .copied, at: 422.001), .eat(glow: true))
 
-    for (sample, interval, duration) in [(-1.0, 180.0, 5.0), (1, 360, 10), (2, 360, 10), (.nan, 180, 5), (.infinity, 180, 5)] {
+    for (sample, interval, duration) in [(-1.0, 20.0, 5.0), (1, 60, 10), (2, 60, 10), (.nan, 20, 5), (.infinity, 20, 5)] {
         var peek = BrathPeek(random: { sample })
         expectEqual(peek.next(now: 0), interval)
         expectEqual(peek.duration(), duration)
     }
     let low = BrathPeek(random: { 0 })
     var restored = try JSONDecoder().decode(BrathPeek.self, from: JSONEncoder().encode(low))
-    check((180...360).contains(restored.next(now: 0)))
+    check((20...60).contains(restored.next(now: 0)))
     check((5...10).contains(restored.duration()))
 }

@@ -23,7 +23,7 @@ public struct BrathReactionGate: Codable {
             lastSnap = at
             return .squint
         case .layoutFixed: return .hop
-        case .quit: return .none
+        case .quit, .tour: return .none
         }
     }
 }

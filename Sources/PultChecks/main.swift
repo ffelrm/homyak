@@ -100,6 +100,10 @@ MainActor.assumeIsolated {
         print("\(checkCount) проверок, \(failureCount) упало")
         exit(failureCount == 0 ? 0 : 1)
     }
+    if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--brath-sheet" {
+        do { try brathSheet(path: CommandLine.arguments[2]); exit(0) }
+        catch { print("Лист Brath: \(error)"); exit(1) }
+    }
     if CommandLine.arguments.dropFirst().first == "--brath-measure-glow" {
         do { try brathArtChecks(); try brathMeasureGlow(); exit(failureCount == 0 ? 0 : 1) }
         catch { print("Проверка свечения Brath: \(error)"); exit(1) }
