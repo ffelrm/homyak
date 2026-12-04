@@ -218,7 +218,7 @@ private struct PasteRequest: Sendable {
         let pasteboard = NSPasteboard.general
         guard !cancelExpired(request), shouldPaste(expectedChangeCount: request.changeCount, actualChangeCount: pasteboard.changeCount, expectedPID: request.pid, actualPID: NSWorkspace.shared.frontmostApplication?.processIdentifier, expires: request.expires) else { return false }
         pasteboard.clearContents()
-        guard pasteboard.writeObjects(pasteboardItems) else {
+        guard VideoHistoryFileAccess(settings: settings).withAccess(to: representations, { pasteboard.writeObjects(pasteboardItems) }) else {
             logger.error("Clipboard write failed")
             return false
         }

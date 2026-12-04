@@ -13,6 +13,9 @@ import ScreenshotModule
     try workflowModalTermination(modal)
     try workflowAwait { await modal.session.idle() }
     try workflowAwait {
+        await workflowControlsChecks()
+        try await workflowDirectoryLifetimeChecks()
+        await workflowHotkeyRecordingChecks()
         try await workflowLaunchHoldChecks()
         await workflowAudioDisabledChecks()
         await workflowStopBoundaryChecks()
@@ -300,6 +303,68 @@ import ScreenshotModule
     }
 }
 
+@MainActor private func workflowControlsChecks() async {
+    let escape = KeyCombo(keyCode: 53, carbonModifiers: 0)
+    let cancelled = WorkflowFixture()
+    cancelled.session.toggle()
+    check(cancelled.hotkeys.dispatch(combo: escape))
+    check(!cancelled.session.isActive)
+    check(cancelled.files.moves.isEmpty)
+    check(!cancelled.hotkeys.dispatch(combo: escape))
+    expectEqual(cancelled.files.releases, 1)
+    for starting in [false, true] {
+        let f = WorkflowFixture()
+        f.recorder.delayStart = starting
+        f.begin()
+        if starting { await f.recorder.waitForStart() } else { await f.session.idle() }
+        f.recorder.delayStop = true
+        check(f.hotkeys.dispatch(combo: escape))
+        expectEqual(f.chrome.controls.last, .saving)
+        check(f.hotkeys.dispatch(combo: escape))
+        if starting { f.recorder.startReply?.resume() }
+        await f.recorder.waitForStop()
+        expectEqual(f.files.releases, 0)
+        f.recorder.stopReply?.resume()
+        await f.session.idle()
+        expectEqual(f.recorder.stopCalls, 1)
+        expectEqual(f.files.releases, 1)
+        check(!f.hotkeys.dispatch(combo: escape))
+        check(!f.files.moves.isEmpty)
+    }
+    let occupied = WorkflowFixture()
+    occupied.allowEscape = false
+    await occupied.start()
+    check(occupied.session.isRecording)
+    check(!occupied.hotkeys.dispatch(combo: escape))
+    occupied.chrome.onMicrophone?()
+    await occupied.session.idle()
+    expectEqual(occupied.recorder.microphone, [true])
+    occupied.chrome.onMicrophone?()
+    await occupied.session.idle()
+    expectEqual(occupied.recorder.microphone, [true, false])
+    occupied.chrome.onStop?()
+    await occupied.session.idle()
+    check(!occupied.files.moves.isEmpty)
+    let failedMic = WorkflowFixture()
+    await failedMic.start()
+    failedMic.recorder.microphoneError = NSError(domain: NSOSStatusErrorDomain, code: -50)
+    failedMic.chrome.onMicrophone?()
+    await failedMic.session.idle()
+    check(failedMic.chrome.toasts.isEmpty)
+    expectEqual(failedMic.chrome.controls.last, .recording(elapsed: 0, microphone: false, audioFailure: "микрофон недоступен"))
+    await failedMic.finish()
+
+    let noPermission = WorkflowFixture()
+    noPermission.microphone.status = .denied
+    await noPermission.start()
+    noPermission.chrome.onMicrophone?()
+    await noPermission.session.idle()
+    check(noPermission.chrome.toasts.isEmpty)
+    expectEqual(noPermission.chrome.controls.last, .recording(elapsed: 0, microphone: false, audioFailure: "нет доступа к микрофону"))
+    await noPermission.finish()
+
+}
+
 @MainActor private func workflowAudioDisabledChecks() async {
     for useButton in [false, true] {
         let fixture = WorkflowFixture()
@@ -313,7 +378,8 @@ import ScreenshotModule
         check(!fixture.aura.live)
         check(!fixture.space.isArmed)
         check(fixture.session.isActive)
-        expectEqual(fixture.chrome.toasts.last?.text, "Звук отключён, видео пишется")
+        expectEqual(fixture.chrome.controls.last, .recording(elapsed: 0, microphone: false, audioFailure: "микрофон недоступен"))
+        check(fixture.chrome.toasts.isEmpty)
         let count = fixture.recorder.microphone.count
         fixture.hold()
         await fixture.session.idle()
@@ -337,7 +403,7 @@ import ScreenshotModule
     await pending.session.idle()
     expectEqual(pending.indicators.last, .recording(elapsed: 0, microphone: false))
     check(!pending.space.isArmed)
-    expectEqual(pending.chrome.toasts.map { $0.text }, ["Звук отключён, видео пишется"])
+    check(pending.chrome.toasts.isEmpty)
     await pending.finish()
 }
 
@@ -516,6 +582,9 @@ import ScreenshotModule
 }
 
 @MainActor private final class WorkflowFixture {
+    var allowEscape = true
+    lazy var hotkeys = HotkeyCenter(register: { [weak self] _ in self?.allowEscape == true }, unregister: { _ in })
+    let notifications = NotificationCenter()
     let date = Date(timeIntervalSince1970: 1_800_000_000)
     let recorder = WorkflowRecorder()
     let selection = WorkflowSelection()
@@ -542,7 +611,7 @@ import ScreenshotModule
                                    microphoneAccess: microphone, spaceHold: space, makeAura: { self.hasAura ? self.aura : nil },
                                    chrome: chrome, screenPermission: { self.screenPermission }, snapped: { self.sent.append(.snapped) },
                                    beginCapture: { self.captureActivity.append(true); self.brath?.holdLaunches() },
-                                   endCapture: { self.captureActivity.append(false); self.brath?.releaseLaunches() })
+                                   endCapture: { self.captureActivity.append(false); self.brath?.releaseLaunches() }, hotkeys: hotkeys, notifications: notifications)
         session.onChange = { [weak self, weak session] in
             if let session { self?.indicators.append(session.indicator) }
         }
@@ -613,6 +682,7 @@ private final class WorkflowRecorder: VideoSessionRecording, @unchecked Sendable
         }
         if let startError { throw startError }
     }
+    var microphoneError: Error?
     var delayMicrophone = false
     private var pendingMicrophone: CheckedContinuation<Void, Never>?
     var microphoneReply: CheckedContinuation<Void, Never>? { lock.withLock { pendingMicrophone } }
@@ -635,6 +705,7 @@ private final class WorkflowRecorder: VideoSessionRecording, @unchecked Sendable
         }
     }
     func setMicrophone(_ live: Bool) async throws {
+        if let microphoneError { throw microphoneError }
         if live && lock.withLock({ audioDisabled }) { throw VideoRecorderError.audioDisabled }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             lock.withLock {
@@ -688,8 +759,11 @@ private final class WorkflowRecorder: VideoSessionRecording, @unchecked Sendable
     var moves: [(URL, URL)] = []
     var removed: [URL] = []
     var moveCollisions = 0
-    func directory() throws -> URL { directoryURL }
-    func prepare(_ directory: URL) throws {}
+    var directorySource: VideoSystemFiles?
+    func directory() throws -> URL { try directorySource?.directory() ?? directoryURL }
+    var releases = 0
+    func releaseDirectory() { releases += 1; directorySource?.releaseDirectory() }
+    func prepare(_ directory: URL) throws { try directorySource?.prepare(directory) }
     func freeBytes(at directory: URL) -> Int64? { free }
     func exists(_ path: String) -> Bool { existing.contains(path) }
     func move(_ source: URL, to destination: URL) throws {
@@ -775,7 +849,7 @@ private final class WorkflowRecorder: VideoSessionRecording, @unchecked Sendable
 @MainActor private final class WorkflowAura: VideoSessionAura {
     var live = false
     var closed = false
-    func show(selection: CGRect, screen: CGRect) {}
+    func show(microphoneFrame: CGRect) {}
     func update(live: Bool, level: Float) { self.live = live }
     func close() { live = false; closed = true }
 }
@@ -785,9 +859,106 @@ private final class WorkflowRecorder: VideoSessionRecording, @unchecked Sendable
     var toasts: [VideoSessionToast] = []
     var revealed: [URL] = []
     var settingsOpened = 0
+    var controls: [VideoControlsState] = []
+    var onMicrophone: (() -> Void)?
+    var onStop: (() -> Void)?
+    var microphoneFrame: CGRect? { CGRect(x: 0, y: 0, width: 40, height: 32) }
+    func showControls(_ selection: VideoSelectionResult, state: VideoControlsState, onMicrophone: @escaping () -> Void, onStop: @escaping () -> Void) {
+        self.onMicrophone = onMicrophone; self.onStop = onStop; controls.append(state)
+    }
+    func updateControls(_ state: VideoControlsState) { controls.append(state) }
+    func closeControls() { onMicrophone = nil; onStop = nil }
     func showFrame(_ rect: CGRect) { selection = rect }
     func closeFrame() { selection = nil }
     func showToast(_ toast: VideoSessionToast) { toasts.append(toast) }
     func reveal(_ url: URL) { revealed.append(url) }
     func openMicrophoneSettings() { settingsOpened += 1 }
+}
+
+@MainActor private func workflowDirectoryLifetimeChecks() async throws {
+    let name = "local.pult.workflow-directory.\(UUID().uuidString)"
+    let defaults = try require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let settings = PultSettings(defaults: defaults)
+    let escape = KeyCombo(keyCode: 53, carbonModifiers: 0)
+    for ending in ["success", "start-error", "save-error", "esc-ready", "esc-recording", "quit"] {
+        let environment = VideoDirectoryCheckEnvironment()
+        settings.videoDirectoryBookmark = Data([1])
+        let f = WorkflowFixture()
+        f.files.directorySource = VideoSystemFiles(settings: settings, dependencies: environment.dependencies, prepare: { _ in })
+        if ending == "start-error" { f.recorder.startError = .writerFailed }
+        if ending == "save-error" { f.recorder.stopError = .writerFailed }
+        if ending == "esc-ready" {
+            f.session.toggle()
+            expectEqual(environment.active, 1)
+            check(f.hotkeys.dispatch(combo: escape))
+        } else {
+            await f.start()
+            if ending != "start-error" { expectEqual(environment.active, 1) }
+            switch ending {
+            case "esc-recording": check(f.hotkeys.dispatch(combo: escape)); await f.session.idle()
+            case "quit": f.session.finishForTermination {}; await f.session.idle()
+            case "start-error": break
+            default: await f.finish()
+            }
+        }
+        check(!f.session.isActive)
+        check(!f.hotkeys.dispatch(combo: escape))
+        expectEqual(environment.successfulStarts, 1)
+        expectEqual(environment.stops, environment.successfulStarts)
+        expectEqual(environment.active, 0)
+    }
+    for homeFails in [false, true] {
+        let environment = VideoDirectoryCheckEnvironment()
+        environment.homeFails = homeFails
+        settings.resetVideoDirectory()
+        let f = WorkflowFixture()
+        f.files.directorySource = VideoSystemFiles(settings: settings, dependencies: environment.dependencies, prepare: { _ in throw CocoaError(.fileWriteNoPermission) })
+        f.session.toggle()
+        check(!f.session.isActive)
+        check(!f.selection.began)
+        check(!f.hotkeys.dispatch(combo: escape))
+        expectEqual(f.chrome.toasts.last?.text, VideoText.saveFailed)
+        expectEqual(f.chrome.toasts.last?.reason, homeFails ? "Не удалось найти домашнюю папку" : "Нет доступа к папке «Загрузки»")
+        expectEqual(environment.stops, environment.successfulStarts)
+    }
+}
+
+@MainActor private func workflowHotkeyRecordingChecks() async {
+    let escape = KeyCombo(keyCode: 53, carbonModifiers: 0)
+    let enter = KeyCombo(keyCode: 36, carbonModifiers: 0)
+    for finishDuringRecording in [false, true] {
+        let f = WorkflowFixture()
+        await f.start()
+        var returns = 0
+        let returnKey = VideoSessionHotkey(id: "video.return", combo: enter, hotkeys: f.hotkeys, notifications: f.notifications)
+        returnKey.activate { returns += 1 }
+        f.notifications.post(name: .pultHotkeyRecordingChanged, object: nil, userInfo: ["recording": true])
+        check(!f.hotkeys.dispatch(combo: escape))
+        check(!f.hotkeys.dispatch(combo: enter))
+        check(f.session.isRecording)
+        returnKey.deactivate()
+        if finishDuringRecording { await f.finish() }
+        f.notifications.post(name: .pultHotkeyRecordingChanged, object: nil, userInfo: ["recording": false])
+        check(!f.hotkeys.dispatch(combo: enter), "Return не возвращается после смены фазы")
+        expectEqual(returns, 0)
+        if finishDuringRecording {
+            check(!f.hotkeys.dispatch(combo: escape))
+        } else {
+            check(f.hotkeys.dispatch(combo: escape))
+            await f.session.idle()
+        }
+        check(!f.session.isActive)
+    }
+    let center = NotificationCenter()
+    let keys = HotkeyCenter(register: { _ in true }, unregister: { _ in })
+    var calls = 0
+    let key = VideoSessionHotkey(id: "video.return", combo: enter, hotkeys: keys, notifications: center)
+    key.activate { calls += 1 }
+    center.post(name: .pultHotkeyRecordingChanged, object: nil, userInfo: ["recording": true])
+    check(!keys.dispatch(combo: enter))
+    center.post(name: .pultHotkeyRecordingChanged, object: nil, userInfo: ["recording": false])
+    check(keys.dispatch(combo: enter))
+    expectEqual(calls, 1)
+    key.deactivate()
 }

@@ -47,6 +47,7 @@ func makeStore() throws -> ClipStore {
     ("video recorder", videoRecorderChecks),
     ("video selection", videoSelectionChecks),
     ("video workflow", videoWorkflowChecks),
+    ("video status item", videoStatusItemChecks),
 ]
 
 MainActor.assumeIsolated {

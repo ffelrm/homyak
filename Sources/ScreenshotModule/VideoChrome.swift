@@ -1,6 +1,17 @@
 import AppKit
+import PultCore
 
 @MainActor final class VideoChrome: NSObject, VideoSessionChrome {
+    private let controls: VideoControlsWindow
+    init(controls: VideoControlsWindow) { self.controls = controls }
+    var microphoneFrame: CGRect? { controls.microphoneFrame }
+    func showControls(_ selection: VideoSelectionResult, state: VideoControlsState, onMicrophone: @escaping () -> Void, onStop: @escaping () -> Void) {
+        controls.view.onMicrophone = onMicrophone; controls.view.onAction = onStop
+        controls.view.update(state, spaceHoldAvailable: SpaceHoldCenter.shared.isAvailable)
+        controls.show(selection: selection.rect, screenFrame: selection.screenFrame)
+    }
+    func updateControls(_ state: VideoControlsState) { controls.view.update(state, spaceHoldAvailable: SpaceHoldCenter.shared.isAvailable) }
+    func closeControls() { controls.view.onAction = nil; controls.view.onMicrophone = nil; controls.close() }
     private var frame: NSPanel?
     private var toast: NSPanel?
     private var dismissal: DispatchWorkItem?

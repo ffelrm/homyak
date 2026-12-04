@@ -224,18 +224,19 @@ import os
     public func toggleVideo() {
         guard settings.screenshotsEnabled, !stopped, !recording, !isScreenshotOpen else { return }
         if videoSession == nil {
+            let controls = VideoControlsWindow()
             let selection = VideoSystemSelection { [weak self, settings, hotkeys] in
-                VideoSelectionController(dimLevel: settings.screenshotDimLevel, spaceHoldAvailable: SpaceHoldCenter.shared.isAvailable, hotkeys: hotkeys, requestMicrophone: { [weak self] completion in
+                VideoSelectionController(dimLevel: settings.screenshotDimLevel, spaceHoldAvailable: SpaceHoldCenter.shared.isAvailable, hotkeys: hotkeys, controls: controls, requestMicrophone: { [weak self] completion in
                     guard let video = self?.videoSession else { completion(false); return }
                     video.requestMicrophone(completion)
                 })
             }
             let video = VideoSession(makeRecorder: { VideoRecorder(source: ScreenCaptureVideoSource(), writer: AssetVideoWriter()) },
-                selection: selection, files: VideoSystemFiles(), clipboard: VideoSystemClipboard(), history: VideoSystemHistory(),
+                selection: selection, files: VideoSystemFiles(settings: settings), clipboard: VideoSystemClipboard(), history: VideoSystemHistory(),
                 clock: VideoSystemClock(), events: VideoSystemEvents(), displays: {
                     NSScreen.screens.compactMap { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value }
                 }, microphoneAccess: VideoSystemMicrophone(), spaceHold: SpaceHoldCenter.shared,
-                makeAura: { VoiceAuraWindow() }, chrome: VideoChrome(), screenPermission: { [weak self] in
+                makeAura: { VoiceAuraWindow() }, chrome: VideoChrome(controls: controls), screenPermission: { [weak self] in
                     guard let self else { return false }
                     guard self.permission.check(preflight: { CGPreflightScreenCaptureAccess() }, request: { _ = CGRequestScreenCaptureAccess() }) else {
                         self.explainPermission(); self.onStatusChange?(); return false
@@ -243,7 +244,7 @@ import os
                     return true
                 }, snapped: { BrathEventSender.shared.send(.snapped) }, beginCapture: { [weak self] in
                     self?.onVideoCaptureBegin?()
-                }, endCapture: { [weak self] in self?.onVideoCaptureEnd?() })
+                }, endCapture: { [weak self] in self?.onVideoCaptureEnd?() }, hotkeys: hotkeys)
             video.onChange = { [weak self] in self?.onVideoChange?() }
             videoSession = video
         }

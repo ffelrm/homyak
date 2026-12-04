@@ -3,10 +3,28 @@ import Carbon.HIToolbox
 import PultCore
 
 @MainActor func videoSettingsChecks() throws {
+    try videoDirectoryChecks()
     let suite = "local.pult.video-settings.\(UUID().uuidString)"
     let defaults = try require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let s = PultSettings(defaults: defaults)
+    expectEqual(try s.videoDirectory.lastPathComponent, "Downloads")
+    check(!(try s.videoDirectory.path.contains("/Containers/")))
+    defaults.set(Data([0, 1, 2]), forKey: "videoDirectoryBookmark")
+    expectEqual(try s.videoDirectory, try PultSettings.downloadsDirectory)
+    check(defaults.data(forKey: "videoDirectoryBookmark") == nil)
+    let chosen = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: chosen, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: chosen) }
+    do {
+        try s.selectVideoDirectory(chosen)
+        expectEqual(try s.videoDirectory.resolvingSymlinksInPath(), chosen.resolvingSymlinksInPath())
+        expectEqual(try PultSettings(defaults: defaults).videoDirectory.resolvingSymlinksInPath(), chosen.resolvingSymlinksInPath())
+        try FileManager.default.removeItem(at: chosen)
+        expectEqual(try s.videoDirectory, try PultSettings.downloadsDirectory)
+    } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == 256 {
+        print("SKIP VideoSettings scoped bookmark: ScopedBookmarksAgent недоступен: \(error.code)")
+    }
     let cmdShift7 = KeyCombo(keyCode: UInt32(kVK_ANSI_7), carbonModifiers: UInt32(shiftKey | cmdKey))
     expectEqual(s.videoHotkey, cmdShift7)
     s.videoHotkey = s.screenshotHotkey

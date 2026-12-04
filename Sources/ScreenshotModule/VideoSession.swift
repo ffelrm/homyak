@@ -12,6 +12,7 @@ package protocol VideoSessionRecording: AnyObject {
     var onLevel: ((Float) -> Void)? { get set }
     var onFailure: ((Error) -> Void)? { get set }
     var onAudioDisabled: (() -> Void)? { get set }
+    var audioDisabledReason: String? { get }
     func start(_ request: VideoCaptureRequest, temporaryURL: URL) async throws
     func setMicrophone(_ live: Bool) async throws
     func limitCapture(at time: CMTime)
@@ -19,6 +20,10 @@ package protocol VideoSessionRecording: AnyObject {
 }
 
 extension VideoRecorder: VideoSessionRecording {}
+
+package extension VideoSessionRecording {
+    var audioDisabledReason: String? { nil }
+}
 
 @MainActor package protocol VideoSessionSelecting: AnyObject {
     func begin(completion: @escaping (VideoSelectionResult?) -> Void)
@@ -28,6 +33,7 @@ extension VideoRecorder: VideoSessionRecording {}
 extension VideoSelectionController: VideoSessionSelecting {}
 
 @MainActor package protocol VideoSessionFiles: AnyObject {
+    func releaseDirectory()
     func directory() throws -> URL
     func prepare(_ directory: URL) throws
     func freeBytes(at directory: URL) -> Int64?
@@ -78,7 +84,7 @@ package protocol VideoSessionSpaceHold: AnyObject {
 extension SpaceHoldCenter: VideoSessionSpaceHold {}
 
 @MainActor package protocol VideoSessionAura: AnyObject {
-    func show(selection: CGRect, screen: CGRect)
+    func show(microphoneFrame: CGRect)
     func update(live: Bool, level: Float)
     func close()
 }
@@ -96,6 +102,10 @@ package struct VideoSessionToast {
 }
 
 @MainActor package protocol VideoSessionChrome: AnyObject {
+    var microphoneFrame: CGRect? { get }
+    func showControls(_ selection: VideoSelectionResult, state: VideoControlsState, onMicrophone: @escaping () -> Void, onStop: @escaping () -> Void)
+    func updateControls(_ state: VideoControlsState)
+    func closeControls()
     func showFrame(_ rect: CGRect)
     func closeFrame()
     func showToast(_ toast: VideoSessionToast)
@@ -122,6 +132,9 @@ package struct VideoSessionToast {
     private let snapped: () -> Void
     private let beginCapture: () -> Void
     private let endCapture: () -> Void
+    private let escapeHotkey: VideoSessionHotkey?
+    private var audioFailure: String?
+    private var buttonMicrophone = false
     private var captureActive = false
     private var recorder: VideoSessionRecording?
     private var aura: VideoSessionAura?
@@ -153,7 +166,8 @@ package struct VideoSessionToast {
          microphoneAccess: VideoSessionMicrophone, spaceHold: VideoSessionSpaceHold,
          makeAura: @escaping () -> VideoSessionAura?, chrome: VideoSessionChrome,
          screenPermission: @escaping () -> Bool, snapped: @escaping () -> Void,
-         beginCapture: @escaping () -> Void, endCapture: @escaping () -> Void) {
+         beginCapture: @escaping () -> Void, endCapture: @escaping () -> Void, hotkeys: HotkeyCenter? = nil, notifications: NotificationCenter = .default) {
+        self.escapeHotkey = hotkeys.map { VideoSessionHotkey(id: "video.escape", combo: KeyCombo(keyCode: 53, carbonModifiers: 0), hotkeys: $0, notifications: notifications) }
         self.makeRecorder = makeRecorder; self.selection = selection; self.files = files
         self.clipboard = clipboard; self.history = history; self.clock = clock; self.events = events
         self.displays = displays; self.microphoneAccess = microphoneAccess; self.spaceHold = spaceHold
@@ -166,21 +180,33 @@ package struct VideoSessionToast {
         case .idle:
             do {
                 let directory = try files.directory()
+                self.directory = directory
                 guard VideoFiles.hasRoom(freeBytes: files.freeBytes(at: directory)) else {
-                    chrome.showToast(VideoSessionToast(text: VideoText.diskFull)); return
+                    chrome.showToast(VideoSessionToast(text: VideoText.diskFull)); reset(); return
                 }
-                guard screenPermission() else { return }
+                guard screenPermission() else { reset(); return }
                 self.directory = directory
                 generation = UUID()
                 let id = generation
                 state = .selecting
+                escapeHotkey?.activate { [weak self] in
+                    self?.stop(reason: .user)
+                }
                 onChange?()
                 selection.begin { [weak self] result in
                     guard let self, self.generation == id, self.state == .selecting else { return }
                     guard let result else { self.reset(); return }
                     self.begin(result)
                 }
-            } catch { chrome.showToast(VideoSessionToast(text: VideoText.saveFailed)) }
+            } catch {
+                let reason: String?
+                switch error as? VideoDirectoryError {
+                case .home: reason = "Не удалось найти домашнюю папку"
+                case .downloads: reason = "Нет доступа к папке «Загрузки»"
+                default: reason = nil
+                }
+                chrome.showToast(VideoSessionToast(text: VideoText.saveFailed, reason: reason)); reset()
+            }
         case .selecting:
             generation = UUID()
             selection.cancel()
@@ -194,7 +220,9 @@ package struct VideoSessionToast {
         let id = generation
         let denied: () -> Void = { [weak self] in
             guard let self, self.generation == id else { completion(false); return }
-            self.chrome.showToast(VideoSessionToast(text: VideoText.microphoneDenied, actionTitle: VideoText.openSettings, action: { [weak chrome = self.chrome] in chrome?.openMicrophoneSettings() }))
+            if self.state == .idle || self.state == .selecting {
+                self.chrome.showToast(VideoSessionToast(text: VideoText.microphoneDenied, actionTitle: VideoText.openSettings, action: { [weak chrome = self.chrome] in chrome?.openMicrophoneSettings() }))
+            }
             completion(false)
         }
         switch microphoneAccess.status {
@@ -224,6 +252,10 @@ package struct VideoSessionToast {
             self.recorder = recorder
             state = .starting
             microphoneDenied = false
+            audioFailure = nil
+            buttonMicrophone = result.microphone
+            chrome.showFrame(result.rect)
+            chrome.showControls(result, state: .starting, onMicrophone: { [weak self] in self?.toggleMicrophone() }, onStop: { [weak self] in self?.stop(reason: .user) })
             microphoneLive = false
             let id = generation
             recorder.onFailure = { [weak self] _ in
@@ -274,7 +306,6 @@ package struct VideoSessionToast {
                 }
                 self.state = .recording
                 self.startedAt = self.clock.now
-                self.chrome.showFrame(result.rect)
                 self.publishRecording()
                 self.timer = self.clock.every(1) { [weak self = self] in self?.publishRecording() }
                 self.diskTimer = self.clock.every(5) { [weak self = self] in
@@ -282,16 +313,27 @@ package struct VideoSessionToast {
                     if !VideoFiles.hasRoom(freeBytes: self.files.freeBytes(at: directory)) { self.stop(reason: .diskFull) }
                 }
                 if result.microphone { self.setMicrophone(true) }
-                else if self.spaceHold.isAvailable {
-                    self.spaceHold.arm { [weak self = self] live in
-                        MainActor.assumeIsolated {
-                            guard let self, self.generation == id else { return }
-                            self.setMicrophone(live)
-                        }
-                    }
-                }
+                self.armSpaceHold()
             }
         } catch { chrome.showToast(VideoSessionToast(text: VideoText.saveFailed)); reset() }
+    }
+
+    package func toggleMicrophone() {
+        guard state == .recording, !microphoneDenied else { return }
+        buttonMicrophone.toggle()
+        if buttonMicrophone { spaceHold.disarm() } else { armSpaceHold() }
+        setMicrophone(buttonMicrophone)
+    }
+
+    private func armSpaceHold() {
+        guard state == .recording, !buttonMicrophone, !microphoneDenied, spaceHold.isAvailable else { return }
+        let id = generation
+        spaceHold.arm { [weak self] live in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == id, !self.buttonMicrophone else { return }
+                self.setMicrophone(live)
+            }
+        }
     }
 
     private func audioDisabled() {
@@ -301,7 +343,7 @@ package struct VideoSessionToast {
         microphoneLive = false
         spaceHold.disarm()
         aura?.update(live: false, level: 0)
-        chrome.showToast(VideoSessionToast(text: VideoText.audioDisabled))
+        audioFailure = recorder?.audioDisabledReason ?? "микрофон недоступен"
         publishRecording()
     }
 
@@ -322,6 +364,7 @@ package struct VideoSessionToast {
                 guard self.state == .recording, self.generation == id else { return }
                 if !allowed {
                     self.microphoneDenied = true
+                    self.audioFailure = "нет доступа к микрофону"
                     self.spaceHold.disarm()
                     self.microphoneLive = false
                     self.aura?.update(live: false, level: 0)
@@ -336,7 +379,7 @@ package struct VideoSessionToast {
                 if live, !self.auraAttempted {
                     self.auraAttempted = true
                     self.aura = self.makeAura()
-                    if let chosen = self.chosen { self.aura?.show(selection: chosen.rect, screen: chosen.screenFrame) }
+                    if let frame = self.chrome.microphoneFrame { self.aura?.show(microphoneFrame: frame) }
                 }
                 self.aura?.update(live: live, level: 0)
                 self.publishRecording()
@@ -344,13 +387,8 @@ package struct VideoSessionToast {
                 guard self.generation == id else { return }
                 self.audioDisabled()
             } catch {
-                guard self.state == .recording, self.generation == id, !self.microphoneDenied else { return }
-                self.microphoneDenied = true
-                self.microphoneLive = false
-                self.spaceHold.disarm()
-                self.aura?.update(live: false, level: 0)
-                self.chrome.showToast(VideoSessionToast(text: VideoText.microphoneDenied, actionTitle: VideoText.openSettings, action: { [weak chrome = self.chrome] in chrome?.openMicrophoneSettings() }))
-                self.publishRecording()
+                guard self.state == .recording, self.generation == id else { return }
+                self.audioDisabled()
             }
         }
         microphoneTask = Task { await current.value; await previous?.value }
@@ -359,6 +397,7 @@ package struct VideoSessionToast {
     private func publishRecording() {
         guard state == .recording else { return }
         indicator = .recording(elapsed: max(0, clock.now - startedAt), microphone: microphoneLive)
+        chrome.updateControls(.recording(elapsed: max(0, clock.now - startedAt), microphone: microphoneLive, audioFailure: audioFailure))
         onChange?()
     }
 
@@ -373,7 +412,7 @@ package struct VideoSessionToast {
         microphoneLive = false
         aura?.update(live: false, level: 0)
         aura?.close()
-        chrome.closeFrame()
+        chrome.updateControls(.saving)
         cancelObservers()
         recorder.onLevel = nil
         recorder.onFailure = nil
@@ -454,6 +493,10 @@ package struct VideoSessionToast {
 
     private func reset() {
         cancelObservers()
+        escapeHotkey?.deactivate()
+        chrome.closeFrame()
+        chrome.closeControls()
+        if directory != nil { files.releaseDirectory() }
         state = .idle
         generation = UUID()
         recorder?.onLevel = nil; recorder?.onFailure = nil; recorder?.onAudioDisabled = nil
@@ -484,14 +527,37 @@ package struct VideoSessionToast {
     package func cancel() { controller?.cancel(); controller = nil }
 }
 
-@MainActor final class VideoSystemFiles: VideoSessionFiles {
-    func directory() throws -> URL { try ShotFiles.directory() }
-    func prepare(_ directory: URL) throws { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
-    func freeBytes(at directory: URL) -> Int64? { VideoFiles.freeBytes(at: directory) }
-    func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
-    func move(_ source: URL, to destination: URL) throws { try FileManager.default.moveItem(at: source, to: destination) }
-    func remove(_ url: URL) { try? FileManager.default.removeItem(at: url) }
-    func size(_ url: URL) throws -> Int64 { (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0 }
+@MainActor package final class VideoSystemFiles: VideoSessionFiles {
+    private let settings: PultSettings
+    private let access: VideoDirectoryAccess
+    private let prepareDirectory: (URL) throws -> Void
+    package init(settings: PultSettings, dependencies: VideoDirectoryDependencies = .system,
+                 prepare: @escaping (URL) throws -> Void = { url in
+                     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+                     guard FileManager.default.isWritableFile(atPath: url.path) else { throw CocoaError(.fileWriteNoPermission) }
+                 }) {
+        self.settings = settings; self.access = VideoDirectoryAccess(settings: settings, dependencies: dependencies)
+        self.prepareDirectory = prepare
+    }
+    package func directory() throws -> URL {
+        let selected = try access.directory()
+        do { try prepare(selected); return selected }
+        catch {
+            access.release()
+            let downloads = try access.downloads()
+            guard selected != downloads else { throw VideoDirectoryError.downloads }
+            settings.resetVideoDirectory()
+            do { try prepare(downloads); return downloads }
+            catch { throw VideoDirectoryError.downloads }
+        }
+    }
+    package func releaseDirectory() { access.release() }
+    package func prepare(_ directory: URL) throws { try prepareDirectory(directory) }
+    package func freeBytes(at directory: URL) -> Int64? { VideoFiles.freeBytes(at: directory) }
+    package func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
+    package func move(_ source: URL, to destination: URL) throws { try FileManager.default.moveItem(at: source, to: destination) }
+    package func remove(_ url: URL) { try? FileManager.default.removeItem(at: url) }
+    package func size(_ url: URL) throws -> Int64 { (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0 }
 }
 
 @MainActor final class VideoSystemClipboard: VideoSessionClipboard {

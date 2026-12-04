@@ -59,6 +59,15 @@ public final class PultSettings: ObservableObject {
         NotificationCenter.default.post(name: .pultSettingsDidChange, object: self, userInfo: ["key": key])
     }
 
+    public var videoDirectoryBookmark: Data? {
+        get { defaults.data(forKey: "videoDirectoryBookmark") }
+        set {
+            objectWillChange.send()
+            defaults.set(newValue, forKey: "videoDirectoryBookmark")
+            NotificationCenter.default.post(name: .pultSettingsDidChange, object: self, userInfo: ["key": "videoDirectoryBookmark"])
+        }
+    }
+
     public var appearance: PultAppearance {
         get { PultAppearance(rawValue: defaults.string(forKey: "appearance") ?? "system") ?? .system }
         set { set(newValue.rawValue, key: "appearance") }

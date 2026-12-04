@@ -113,21 +113,17 @@ public enum VoiceAuraRender {
         delegate.owner = self
         view.delegate = delegate
         canvas.addSubview(view)
-        let icon = NSImageView(frame: CGRect(x: 51, y: 51, width: 48, height: 48))
-        icon.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Микрофон")?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 36, weight: .regular))
-        icon.contentTintColor = .white
-        icon.imageScaling = .scaleProportionallyDown
-        canvas.addSubview(icon)
     }
 
-    public func show(selection: CGRect, screen: CGRect) {
+    public func show(microphoneFrame: CGRect) {
         dynamics = VoiceAuraDynamics(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         live = false
         targetLevel = 0
         view.isPaused = true
         canvas.layer?.opacity = 0
-        panel.setFrame(VoiceAuraPlacement.frame(selection: selection, screen: screen), display: false)
+        panel.setFrame(CGRect(x: microphoneFrame.midX - 20, y: microphoneFrame.midY - 20, width: 40, height: 40), display: false)
+        panel.contentView?.bounds = CGRect(x: 0, y: 0, width: 150, height: 150)
+        panel.level = NSWindow.Level(rawValue: max(NSWindow.Level.screenSaver.rawValue, Int(CGShieldingWindowLevel())) + 3)
         panel.orderFrontRegardless()
         resizeDrawable()
         previousTime = CACurrentMediaTime()

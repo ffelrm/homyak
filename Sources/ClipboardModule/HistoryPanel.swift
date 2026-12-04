@@ -1316,7 +1316,8 @@ private final class PreviewRequests: @unchecked Sendable {
         stack.spacing = 10
         for rep in items.flatMap({ $0 }) where rep.type == "public.file-url" {
             guard let value = String(data: rep.data, encoding: .utf8), let url = URL(string: value), url.isFileURL else { continue }
-            let icon = NSImageView(image: NSWorkspace.shared.icon(forFile: url.path))
+            let image = VideoHistoryFileAccess(settings: settings).withAccess(to: [[rep]]) { NSWorkspace.shared.icon(forFile: url.path) }
+            let icon = NSImageView(image: image)
             icon.widthAnchor.constraint(equalToConstant: 24).isActive = true
             icon.heightAnchor.constraint(equalToConstant: 24).isActive = true
             let label = HistoryLabel(wrappingLabelWithString: url.path)

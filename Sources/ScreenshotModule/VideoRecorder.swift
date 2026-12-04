@@ -9,6 +9,8 @@ public final class VideoRecorder: @unchecked Sendable {
     private let source: VideoStreamSource
     private let writer: VideoSampleWriter
     private let now: () -> CMTime
+    private let diagnostics: (VideoAudioDiagnostic) -> Void
+    private let makeAudioConverter: (AVAudioFormat, AVAudioFormat) -> AVAudioConverter?
     private let queue = DispatchQueue(label: "local.pult.video.recorder", qos: .userInitiated)
     private let callbackLock = NSLock()
     private var levelCallback: ((Float) -> Void)?
@@ -27,6 +29,8 @@ public final class VideoRecorder: @unchecked Sendable {
     private var startedAt: CMTime?
     private var stoppedAt: CMTime?
     private var audioDisabled = false
+    private var disabledReason: String?
+    public var audioDisabledReason: String? { callbackLock.withLock { disabledReason } }
     private let logger = Logger(subsystem: "local.pult", category: "video")
     private var audioFrames: Int64 = 0
     private var micLive = false {
@@ -41,10 +45,13 @@ public final class VideoRecorder: @unchecked Sendable {
     private var converter: AVAudioConverter?
     private let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: false)
 
-    public init(source: VideoStreamSource, writer: VideoSampleWriter, now: @escaping () -> CMTime = { CMClockGetTime(CMClockGetHostTimeClock()) }) {
+    public init(source: VideoStreamSource, writer: VideoSampleWriter, now: @escaping () -> CMTime = { CMClockGetTime(CMClockGetHostTimeClock()) },
+                diagnostics: @escaping (VideoAudioDiagnostic) -> Void = { _ in },
+                makeAudioConverter: @escaping (AVAudioFormat, AVAudioFormat) -> AVAudioConverter? = { AVAudioConverter(from: $0, to: $1) }) {
         self.source = source
         self.writer = writer
         self.now = now
+        self.diagnostics = diagnostics; self.makeAudioConverter = makeAudioConverter
     }
 
     public var onLevel: ((Float) -> Void)? {
@@ -82,6 +89,18 @@ public final class VideoRecorder: @unchecked Sendable {
     }
 
     public func start(_ request: VideoCaptureRequest, temporaryURL: URL) async throws {
+        let video: (CMSampleBuffer) -> Void = { [weak self] sample in
+            guard let self else { return }
+            self.queue.sync { self.receiveVideo(sample) }
+        }
+        let audio: (CMSampleBuffer) -> Void = { [weak self] sample in
+            guard let self else { return }
+            self.queue.sync { self.receiveAudio(sample) }
+        }
+        let failed: (Error) -> Void = { [weak self] error in
+            guard let self else { return }
+            self.queue.async { self.captureFailed(error) }
+        }
         let task: Task<Void, Error> = try await perform {
             guard self.state == .idle else { throw VideoRecorderError.writerFailed }
             self.state = .starting
@@ -90,17 +109,8 @@ public final class VideoRecorder: @unchecked Sendable {
             do { try self.writer.start(url: temporaryURL, width: request.width, height: request.height) }
             catch { self.state = .stopped; self.writer.cancel(); throw error }
             let source = self.source
-            let task = Task { [weak self] in
-                try await source.start(request, video: { [weak self] sample in
-                    guard let self else { return }
-                    self.queue.sync { self.receiveVideo(sample) }
-                }, audio: { [weak self] sample in
-                    guard let self else { return }
-                    self.queue.sync { self.receiveAudio(sample) }
-                }, failed: { [weak self] error in
-                    guard let self else { return }
-                    self.queue.async { self.captureFailed(error) }
-                })
+            let task = Task {
+                try await source.start(request, video: video, audio: audio, failed: failed)
             }
             self.startTask = task
             self.state = .recording
@@ -150,7 +160,7 @@ public final class VideoRecorder: @unchecked Sendable {
         } catch {
             try await perform {
                 self.micTask = nil
-                self.micLive = false
+                self.disableAudio(reason: "микрофон недоступен", category: "microphone", code: (error as NSError).code)
             }
             throw error
         }
@@ -204,39 +214,33 @@ public final class VideoRecorder: @unchecked Sendable {
     }
 
     private func receiveAudio(_ sample: CMSampleBuffer) {
-        guard state == .recording || state == .stopping, failure == nil, !audioDisabled, let firstTime, micOpened, sample.isValid, sample.presentationTimeStamp.isNumeric else { return }
+        guard state == .recording || state == .stopping, failure == nil, !audioDisabled, let firstTime, micOpened, sample.isValid else { return }
+        guard sample.presentationTimeStamp.isNumeric else {
+            disableAudio(reason: "часы микрофона недоступны", category: "clock_invalid")
+            return
+        }
         if let end = callbackLock.withLock({ captureLimit }), CMTimeCompare(sample.presentationTimeStamp, end) >= 0 { return }
         let hostTime = now()
         let tolerance = CMTime(seconds: 0.25, preferredTimescale: 48000)
         guard hostTime.isNumeric,
               CMTimeCompare(sample.presentationTimeStamp, CMTimeSubtract(firstTime, tolerance)) >= 0,
               CMTimeCompare(sample.presentationTimeStamp, CMTimeAdd(hostTime, tolerance)) <= 0 else {
-            disableAudio()
+            disableAudio(reason: "часы микрофона не совпадают с видео", category: "clock")
             return
         }
         let limit = audioFrameLimit(at: hostTime)
         do {
-            guard let description = sample.formatDescription,
-                  let streamDescription = CMAudioFormatDescriptionGetStreamBasicDescription(description),
-                  let outputFormat, sample.numSamples > 0, sample.numSamples <= Int32.max else { throw VideoRecorderError.writerFailed }
-            var asbd = streamDescription.pointee
-            let floatingPoint = asbd.mFormatFlags & kAudioFormatFlagIsFloat != 0
-            let signedInteger = asbd.mFormatFlags & kAudioFormatFlagIsSignedInteger != 0
-            let nonInterleaved = asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
-            guard asbd.mFormatID == kAudioFormatLinearPCM,
-                  asbd.mSampleRate.isFinite, asbd.mSampleRate > 0,
-                  (1...2).contains(asbd.mChannelsPerFrame),
-                  floatingPoint ? [32, 64].contains(asbd.mBitsPerChannel) : signedInteger && [16, 32].contains(asbd.mBitsPerChannel),
-                  asbd.mFormatFlags & kAudioFormatFlagIsPacked != 0,
-                  asbd.mFormatFlags & (kAudioFormatFlagIsBigEndian | kAudioFormatFlagIsAlignedHigh) == 0,
-                  asbd.mBytesPerFrame == asbd.mBitsPerChannel / 8 * (nonInterleaved ? 1 : asbd.mChannelsPerFrame),
-                  asbd.mFramesPerPacket == 1, asbd.mBytesPerPacket == asbd.mBytesPerFrame,
-                  let inputFormat = AVAudioFormat(streamDescription: &asbd), inputFormat.commonFormat != .otherFormat,
-                  let input = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: AVAudioFrameCount(sample.numSamples)) else { throw VideoRecorderError.writerFailed }
-            input.frameLength = input.frameCapacity
-            guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(sample.numSamples), into: input.mutableAudioBufferList) == noErr else { throw VideoRecorderError.writerFailed }
+            let input: AVAudioPCMBuffer
+            do { input = try VideoPCM.mono(sample) }
+            catch {
+                let format = sample.formatDescription.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0) }.map { VideoAudioFormatDiagnostic($0.pointee) }
+                disableAudio(reason: "формат микрофона не поддерживается", category: "format", code: (error as NSError).code, format: format)
+                return
+            }
+            let inputFormat = input.format
+            guard let outputFormat else { throw VideoRecorderError.audioDisabled }
             if converter?.inputFormat != inputFormat {
-                converter = AVAudioConverter(from: inputFormat, to: outputFormat)
+                converter = makeAudioConverter(inputFormat, outputFormat)
                 converter?.primeMethod = .none
             }
             guard let converter else { throw VideoRecorderError.writerFailed }
@@ -266,16 +270,21 @@ public final class VideoRecorder: @unchecked Sendable {
             } else {
                 writeAudio([Float](repeating: 0, count: Int(count)))
             }
-        } catch { disableAudio() }
+        } catch {
+            disableAudio(reason: "не удалось обработать звук", category: "converter", code: (error as NSError).code)
+        }
     }
 
-    private func disableAudio() {
+    private func disableAudio(reason: String = "не удалось подготовить звук", category: String = "buffer", code: Int? = nil, format: VideoAudioFormatDiagnostic? = nil) {
         guard !audioDisabled else { return }
         audioDisabled = true
         micLive = false
         micRevision += 1
         converter = nil
-        logger.error("video_audio_disabled")
+        callbackLock.withLock { disabledReason = reason }
+        let diagnostic = VideoAudioDiagnostic(reason: category, code: code, format: format)
+        diagnostic.log(to: logger)
+        diagnostics(diagnostic)
         let revision = callbackLock.withLock { audioCallbackRevision }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -311,24 +320,33 @@ public final class VideoRecorder: @unchecked Sendable {
         guard !samples.isEmpty, let firstTime else { return false }
         guard let outputFormat,
               let pcm = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: AVAudioFrameCount(samples.count)),
-              let channels = pcm.floatChannelData else { disableAudio(); return false }
+              let channels = pcm.floatChannelData else { disableAudio(reason: "не удалось подготовить звук", category: "buffer_allocation"); return false }
         var description: CMAudioFormatDescription?
-        guard CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: outputFormat.streamDescription, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &description) == noErr, let description else { disableAudio(); return false }
+        let descriptionStatus = CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: outputFormat.streamDescription, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &description)
+        guard descriptionStatus == noErr, let description else { return audioBufferFailed("description", status: descriptionStatus) }
         pcm.frameLength = pcm.frameCapacity
         let copied = samples.withUnsafeBufferPointer { source in
             guard let base = source.baseAddress else { return false }
             channels[0].update(from: base, count: samples.count)
             return true
         }
-        guard copied else { disableAudio(); return false }
+        guard copied else { return audioBufferFailed("copy", status: -50) }
         var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48000), presentationTimeStamp: CMTimeAdd(firstTime, CMTime(value: audioFrames, timescale: 48000)), decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
-        guard CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil, formatDescription: description, sampleCount: samples.count, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &sample) == noErr, let sample,
-              CMSampleBufferSetDataBufferFromAudioBufferList(sample, blockBufferAllocator: kCFAllocatorDefault, blockBufferMemoryAllocator: kCFAllocatorDefault, flags: 0, bufferList: pcm.audioBufferList) == noErr,
-              CMSampleBufferSetDataReady(sample) == noErr else { disableAudio(); return false }
+        let sampleStatus = CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil, formatDescription: description, sampleCount: samples.count, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &sample)
+        guard sampleStatus == noErr, let sample else { return audioBufferFailed("sample", status: sampleStatus) }
+        let dataStatus = CMSampleBufferSetDataBufferFromAudioBufferList(sample, blockBufferAllocator: kCFAllocatorDefault, blockBufferMemoryAllocator: kCFAllocatorDefault, flags: 0, bufferList: pcm.audioBufferList)
+        guard dataStatus == noErr else { return audioBufferFailed("data", status: dataStatus) }
+        let readyStatus = CMSampleBufferSetDataReady(sample)
+        guard readyStatus == noErr else { return audioBufferFailed("ready", status: readyStatus) }
         guard writer.appendAudio(sample) else { fail(VideoRecorderError.writerFailed); return false }
         audioFrames += Int64(samples.count)
         return true
+    }
+
+    private func audioBufferFailed(_ stage: String, status: OSStatus) -> Bool {
+        disableAudio(reason: "не удалось подготовить звук", category: "buffer_" + stage, code: Int(status))
+        return false
     }
 
     private func publishLevel(_ level: Float, time: Double) {

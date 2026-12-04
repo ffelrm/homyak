@@ -386,30 +386,17 @@ import os
         }
     }
 
+    private lazy var videoStatusPresenter = VideoStatusItemPresenter { [weak self] state in
+        guard let self, let statusItem = self.statusItem, let button = statusItem.button else { return }
+        statusItem.length = NSStatusItem.squareLength
+        button.attributedTitle = NSAttributedString(string: state.title)
+        button.image = NSImage(systemSymbolName: state.symbol, accessibilityDescription: "Хомяк")
+        button.image?.isTemplate = state.isTemplate
+        statusItem.menu = state.menuConnected ? self.statusMenu : nil
+    }
+
     private func updateVideoIndicator() {
-        guard let statusItem, let button = statusItem.button else { return }
-        switch screenshots?.videoIndicator ?? .idle {
-        case .idle:
-            statusItem.length = NSStatusItem.squareLength
-            button.attributedTitle = NSAttributedString(string: "")
-            button.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "Хомяк")
-            button.image?.isTemplate = true
-            statusItem.menu = statusMenu
-        case .saving:
-            statusItem.length = NSStatusItem.variableLength
-            statusItem.menu = nil
-            button.image = nil
-            button.attributedTitle = NSAttributedString(string: VideoText.saving, attributes: [.foregroundColor: NSColor.labelColor])
-        case let .recording(elapsed, microphone):
-            statusItem.length = NSStatusItem.variableLength
-            statusItem.menu = nil
-            let title = NSMutableAttributedString(string: "●", attributes: [.foregroundColor: NSColor.systemRed])
-            title.append(NSAttributedString(string: " " + VideoText.elapsed(elapsed), attributes: [.foregroundColor: NSColor.labelColor]))
-            button.attributedTitle = title
-            button.imagePosition = .imageTrailing
-            button.image = microphone ? NSImage(systemSymbolName: "mic.fill", accessibilityDescription: VideoText.microphone) : nil
-            button.image?.isTemplate = true
-        }
+        videoStatusPresenter.update(screenshots?.videoIndicator ?? .idle)
     }
 
     @objc private func toggleVideo() { screenshots?.toggleVideo() }

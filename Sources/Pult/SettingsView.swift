@@ -704,9 +704,11 @@ public struct SettingsLoginState {
 @MainActor private final class ScreenshotSettingsView: SettingsForm {
     private let settings: PultSettings
     private let percent = NSTextField(labelWithString: "")
+    private let videoFolder = NSTextField(labelWithString: "")
+    private var observer: NSObjectProtocol?
     init(settings: PultSettings) {
         self.settings = settings
-        super.init(height: 300)
+        super.init(height: 332)
         let recorder = settingsRecorder(settings.screenshotHotkey) { settings.screenshotHotkey = $0; return settings.screenshotHotkey }
         let videoRecorder = settingsRecorder(settings.videoHotkey) { settings.videoHotkey = $0; return settings.videoHotkey }
         let folder = NSStackView(views: [settingsNote("~/Screenshots"), NSButton(title: "Показать в Finder", target: self, action: #selector(showFolder))])
@@ -719,13 +721,44 @@ public struct SettingsLoginState {
         percent.font = .systemFont(ofSize: 13)
         percent.widthAnchor.constraint(equalToConstant: 48).isActive = true
         group("Снимок области", rows: [("Сочетание", recorder), ("Папка сохранения", folder)])
-        group("Запись видео", rows: [("Сочетание", videoRecorder)])
+        updateVideoFolder()
+        videoFolder.font = .systemFont(ofSize: 13)
+        videoFolder.textColor = .secondaryLabelColor
+        videoFolder.lineBreakMode = .byTruncatingMiddle
+        videoFolder.widthAnchor.constraint(lessThanOrEqualToConstant: 190).isActive = true
+        let videoDirectory = NSStackView(views: [videoFolder, NSButton(title: "Выбрать…", target: self, action: #selector(chooseVideoFolder))])
+        videoDirectory.spacing = 8
+        videoDirectory.alignment = .centerY
+        group("Запись видео", rows: [("Сочетание", videoRecorder), ("Папка", videoDirectory)])
         group("Редактор", rows: [("Затемнение экрана", NSStackView(views: [slider, percent])), ("Сохранить", settingsKey("⌃S", explanation: "сохранить PNG и закрыть")), ("Скопировать", settingsKey("⌃C", explanation: "скопировать и закрыть"))])
+        observer = NotificationCenter.default.addObserver(forName: .pultSettingsDidChange, object: settings, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateVideoFolder() }
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
     @objc private func dimChanged(_ sender: NSSlider) {
         settings.screenshotDimLevel = (sender.doubleValue * 100).rounded() / 100
         percent.stringValue = "\(Int((settings.screenshotDimLevel * 100).rounded())) %"
+    }
+    private func updateVideoFolder() {
+        let url = try? settings.videoDirectory
+        videoFolder.stringValue = url == (try? PultSettings.downloadsDirectory) ? "Загрузки" : (url?.path ?? "Недоступна")
+        videoFolder.toolTip = url?.path
+    }
+    @objc private func chooseVideoFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = try? settings.videoDirectory
+        panel.prompt = "Выбрать"
+        guard let window else { return }
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            do { try self.settings.selectVideoDirectory(url); self.updateVideoFolder() }
+            catch { NSSound.beep() }
+        }
     }
     @objc private func showFolder() {
         guard let folder = try? ShotFiles.directory() else { return }

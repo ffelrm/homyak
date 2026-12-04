@@ -4,6 +4,7 @@ import ClipboardModule
 import PultCore
 import CryptoKit
 import CoreText
+import ScreenshotModule
 
 private enum FrameError: Error { case arguments, bitmap, image, timeout }
 
@@ -150,6 +151,26 @@ private final class FrameDefaults: UserDefaults {
         NSColor.windowBackgroundColor.setFill()
         NSBezierPath(roundedRect: panelFrame, xRadius: 16, yRadius: 16).fill()
         NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
+@MainActor private final class VideoFixtureCanvas: NSView {
+    let selection: CGRect
+    init(size: CGSize, selection: CGRect) {
+        self.selection = selection
+        super.init(frame: CGRect(origin: .zero, size: size))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.windowBackgroundColor.setFill()
+        bounds.fill()
+        NSColor.textBackgroundColor.setFill()
+        selection.fill()
+        NSColor.controlAccentColor.setStroke()
+        let border = NSBezierPath(rect: selection)
+        border.lineWidth = 2
+        border.stroke()
+        ("Область записи" as NSString).draw(at: CGPoint(x: selection.minX + 24, y: selection.maxY - 44), withAttributes: [.font: NSFont.systemFont(ofSize: 16), .foregroundColor: NSColor.labelColor])
     }
 }
 
@@ -374,6 +395,28 @@ private final class FrameDefaults: UserDefaults {
             settingsWindow.becomeMain()
             controlGeometry["09-settings-" + section.0] = ["keyWindow": settingsWindow.isKeyWindow, "offscreenFixture": true]
             _ = try capture("09-settings-" + section.0, view: settingsWindow.contentView?.superview ?? settingsView)
+        }
+        let videoFixtures: [(String, VideoControlsState, Bool)] = [
+            ("10-video-ready", .ready(microphone: false, canRecord: true), false),
+            ("10-video-recording", .recording(elapsed: 12, microphone: false, audioFailure: nil), false),
+            ("10-video-recording-mic", .recording(elapsed: 12, microphone: true, audioFailure: nil), false),
+            ("10-video-saving", .saving, false),
+            ("10-video-edge", .recording(elapsed: 12, microphone: false, audioFailure: nil), true),
+            ("10-video-audio-off", .recording(elapsed: 12, microphone: false, audioFailure: "микрофон недоступен"), false)
+        ]
+        for (name, state, edge) in videoFixtures {
+            let selection = CGRect(x: 80, y: edge ? 24 : 132, width: 640, height: 320)
+            let view = VideoFixtureCanvas(size: CGSize(width: 800, height: 540), selection: selection)
+            let controls = VideoControlsView()
+            controls.update(state, spaceHoldAvailable: true)
+            controls.frame = VideoControlsPlacement.frame(selection: selection, visibleFrame: view.bounds.insetBy(dx: 0, dy: 20))
+            view.addSubview(controls)
+            let window = FrameSettingsWindow(contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = appearance
+            window.contentView = view
+            controlGeometry[name] = ["panelInsideSelection": selection.contains(controls.frame), "panelVisible": view.bounds.contains(controls.frame), "auraRendered": false]
+            _ = try capture(name, view: view)
         }
         rendering.search("")
         rendering.select(ids: [model.filtered[0].id])

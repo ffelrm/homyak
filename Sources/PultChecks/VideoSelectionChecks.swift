@@ -3,6 +3,20 @@ import CoreGraphics
 import ScreenshotModule
 
 @MainActor func videoSelectionChecks() throws {
+    let visible = CGRect(x: 0, y: 80, width: 1512, height: 877)
+    let normal = CGRect(x: 300, y: 300, width: 640, height: 360)
+    let placed = VideoControlsPlacement.frame(selection: normal, visibleFrame: visible)
+    expectEqual(placed.midX, normal.midX)
+    expectEqual(placed.maxY, normal.minY - 14)
+    let edge = CGRect(x: 300, y: 80, width: 640, height: 360)
+    let inside = VideoControlsPlacement.frame(selection: edge, visibleFrame: visible)
+    check(edge.contains(inside))
+    let full = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    check(visible.contains(VideoControlsPlacement.frame(selection: full, visibleFrame: visible)))
+    let negative = CGRect(x: -1920, y: -200, width: 1920, height: 1080)
+    let negativeArea = CGRect(x: -1600, y: -190, width: 640, height: 360)
+    check(negative.contains(VideoControlsPlacement.frame(selection: negativeArea, visibleFrame: negative)))
+    check(negativeArea.contains(VideoControlsPlacement.frame(selection: negativeArea, visibleFrame: negative)))
     let main = (frame: CGRect(x: 0, y: 0, width: 1512, height: 982), displayID: CGDirectDisplayID(1))
     let side = (frame: CGRect(x: 1512, y: 0, width: 1920, height: 1080), displayID: CGDirectDisplayID(2))
     var m = VideoSelectionModel(screens: [main, side])

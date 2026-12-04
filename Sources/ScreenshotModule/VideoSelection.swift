@@ -81,7 +81,8 @@ public struct VideoSelectionModel {
 @MainActor public final class VideoSelectionController {
     private let dimLevel: Double
     private let spaceHoldAvailable: Bool
-    private let hotkeys: HotkeyCenter
+    private let returnHotkey: VideoSessionHotkey
+    private let controls: VideoControlsWindow
     private let requestMicrophone: (@escaping (Bool) -> Void) -> Void
     private var model = VideoSelectionModel(screens: [])
     private var windows: [VideoSelectionWindow] = []
@@ -90,9 +91,10 @@ public struct VideoSelectionModel {
     private var microphoneRequest: UUID?
     private var previousApplication: NSRunningApplication?
 
-    public init(dimLevel: Double, spaceHoldAvailable: Bool, hotkeys: HotkeyCenter, requestMicrophone: @escaping (@escaping (Bool) -> Void) -> Void) {
+    package init(dimLevel: Double, spaceHoldAvailable: Bool, hotkeys: HotkeyCenter, controls: VideoControlsWindow, requestMicrophone: @escaping (@escaping (Bool) -> Void) -> Void) {
         self.dimLevel = dimLevel; self.spaceHoldAvailable = spaceHoldAvailable
-        self.hotkeys = hotkeys; self.requestMicrophone = requestMicrophone
+        self.returnHotkey = VideoSessionHotkey(id: "video.return", combo: KeyCombo(keyCode: 36, carbonModifiers: 0), hotkeys: hotkeys)
+        self.controls = controls; self.requestMicrophone = requestMicrophone
     }
 
     public func begin(completion: @escaping (VideoSelectionResult?) -> Void) {
@@ -104,11 +106,10 @@ public struct VideoSelectionModel {
             return (screen.frame, number.uint32Value)
         }
         model = VideoSelectionModel(screens: screens)
-        guard !screens.isEmpty,
-              hotkeys.register(id: "video.escape", combo: KeyCombo(keyCode: 53, carbonModifiers: 0), handler: { [weak self] in self?.cancel() }),
-              hotkeys.register(id: "video.return", combo: KeyCombo(keyCode: 36, carbonModifiers: 0), handler: { [weak self] in self?.record() }) else {
-            cancel(); return
-        }
+        guard !screens.isEmpty else { cancel(); return }
+        returnHotkey.activate { [weak self] in self?.record() }
+        controls.view.onAction = { [weak self] in self?.record() }
+        controls.view.onMicrophone = { [weak self] in self?.toggleMicrophone() }
         for screen in screens {
             let window = VideoSelectionWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
@@ -120,8 +121,6 @@ public struct VideoSelectionModel {
             view.onMouseDown = { [weak self] point in self?.model.mouseDown(at: point); self?.refresh() }
             view.onMouseDragged = { [weak self] point in self?.model.mouseDragged(to: point); self?.refresh() }
             view.onMouseUp = { [weak self] point in self?.model.mouseUp(at: point); self?.refresh() }
-            view.onRecord = { [weak self] in self?.record() }
-            view.onMicrophone = { [weak self] in self?.toggleMicrophone() }
             window.contentView = view
             windows.append(window)
         }
@@ -161,6 +160,10 @@ public struct VideoSelectionModel {
 
     private func refresh() {
         let result = model.confirm()
+        if let result {
+            controls.view.update(.ready(microphone: model.microphone, canRecord: microphoneRequest == nil), spaceHoldAvailable: spaceHoldAvailable)
+            controls.show(selection: result.rect, screenFrame: result.screenFrame)
+        } else { controls.panel.orderOut(nil) }
         for window in windows {
             guard let view = window.contentView as? VideoSelectionView else { continue }
             view.update(rect: model.rect, selected: result?.displayID == view.displayID, microphone: model.microphone, canRecord: microphoneRequest == nil)
@@ -171,7 +174,8 @@ public struct VideoSelectionModel {
         guard let completion else { return }
         self.completion = nil
         generation = UUID(); microphoneRequest = nil
-        hotkeys.unregister(id: "video.return"); hotkeys.unregister(id: "video.escape")
+        returnHotkey.deactivate()
+        if result == nil { controls.close() }
         windows.forEach { $0.orderOut(nil); $0.close() }; windows.removeAll()
         model = VideoSelectionModel(screens: [])
         let previous = previousApplication; previousApplication = nil
@@ -191,35 +195,13 @@ public struct VideoSelectionModel {
     private let dimLevel: Double
     private var selection: CGRect?
     private var dragging = false
-    private let toolbar: NSVisualEffectView = ShotToolbarPanel()
-    private let microphoneButton = ShotToolbarButton(title: VideoText.microphone, target: nil, action: nil)
-    private let recordButton = ShotToolbarButton(title: VideoText.record, target: nil, action: nil)
     var onMouseDown: ((CGPoint) -> Void)?
     var onMouseDragged: ((CGPoint) -> Void)?
     var onMouseUp: ((CGPoint) -> Void)?
-    var onMicrophone: (() -> Void)?
-    var onRecord: (() -> Void)?
 
     init(screenFrame: CGRect, displayID: CGDirectDisplayID, dimLevel: Double, spaceHoldAvailable: Bool) {
         self.screenFrame = screenFrame; self.displayID = displayID; self.dimLevel = min(1, max(0, dimLevel))
         super.init(frame: CGRect(origin: .zero, size: screenFrame.size))
-        toolbar.material = .popover; toolbar.blendingMode = .withinWindow; toolbar.state = .active
-        toolbar.wantsLayer = true; toolbar.layer?.cornerRadius = 12
-        toolbar.layer?.borderWidth = 1; toolbar.layer?.borderColor = NSColor.separatorColor.cgColor
-        toolbar.isHidden = true
-        addSubview(toolbar)
-        microphoneButton.frame = CGRect(x: 8, y: 8, width: 136, height: 32)
-        microphoneButton.setButtonType(.toggle); microphoneButton.imagePosition = .imageLeading
-        microphoneButton.toolTip = spaceHoldAvailable ? VideoText.holdSpace : nil
-        microphoneButton.action = #selector(microphoneAction)
-        recordButton.frame = CGRect(x: 161, y: 8, width: 95, height: 32)
-        recordButton.primary = true; recordButton.action = #selector(recordAction)
-        for button in [microphoneButton, recordButton] {
-            button.target = self; button.isBordered = false; button.focusRingType = .exterior
-            button.font = .systemFont(ofSize: 13); button.setAccessibilityLabel(button.title)
-            toolbar.addSubview(button)
-        }
-        toolbar.addSubview(ShotToolbarSeparator(frame: CGRect(x: 152, y: 15, width: 1, height: 18)))
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -231,24 +213,8 @@ public struct VideoSelectionModel {
             let clipped = $0.intersection(screenFrame)
             return clipped.isEmpty ? nil : clipped.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
         }
-        microphoneButton.state = microphone ? .on : .off
-        microphoneButton.image = NSImage(systemSymbolName: microphone ? "mic" : "mic.slash", accessibilityDescription: VideoText.microphone)?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 16, weight: .medium))
-        microphoneButton.needsDisplay = true
-        recordButton.isEnabled = canRecord
-        toolbar.isHidden = !selected
-        if selected, let selection { positionToolbar(near: selection) }
         needsDisplay = true
         window?.invalidateCursorRects(for: self)
-    }
-
-    private func positionToolbar(near rect: CGRect) {
-        let size = CGSize(width: 264, height: 48)
-        let x = min(bounds.maxX - size.width - 8, max(8, rect.midX - size.width / 2))
-        var y = rect.minY - size.height - 14
-        if y < 8 { y = rect.maxY + 40 }
-        if y + size.height > bounds.maxY - 8 { y = max(8, rect.minY + 14) }
-        y = min(bounds.maxY - size.height - 8, y)
-        toolbar.frame = CGRect(origin: CGPoint(x: max(0, x), y: max(0, y)), size: size)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -287,7 +253,6 @@ public struct VideoSelectionModel {
                 addCursorRect(CGRect(x: point.x - 7, y: point.y - 7, width: 14, height: 14).intersection(bounds), cursor: .frameResize(position: position, directions: .all))
             }
         }
-        if !toolbar.isHidden { addCursorRect(toolbar.frame, cursor: .arrow) }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -303,6 +268,4 @@ public struct VideoSelectionModel {
     private func globalPoint(_ event: NSEvent) -> CGPoint {
         window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
     }
-    @objc private func microphoneAction() { onMicrophone?() }
-    @objc private func recordAction() { onRecord?() }
 }

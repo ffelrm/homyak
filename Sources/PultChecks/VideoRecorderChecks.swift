@@ -183,7 +183,8 @@ import ScreenshotModule
         }
 
         let deniedSource = RecorderFakeSource(), deniedWriter = RecorderFakeWriter()
-        let denied = VideoRecorder(source: deniedSource, writer: deniedWriter, now: { deniedSource.hostTime })
+        var deniedDiagnostics: [VideoAudioDiagnostic] = []
+        let denied = VideoRecorder(source: deniedSource, writer: deniedWriter, now: { deniedSource.hostTime }, diagnostics: { deniedDiagnostics.append($0) })
         deniedSource.microphoneError = VideoRecorderError.empty
         try await denied.start(request, temporaryURL: tmp)
         do { try await denied.setMicrophone(true); check(false) }
@@ -192,6 +193,8 @@ import ScreenshotModule
         _ = try await denied.stop()
         check(deniedWriter.audioSamples.allSatisfy { $0 == 0 })
         check(abs(deniedWriter.audioCoverage - 0.2) < 0.001)
+        expectEqual(deniedDiagnostics.map(\.reason), ["microphone"])
+        expectEqual(deniedDiagnostics.first?.code, (VideoRecorderError.empty as NSError).code)
 
         for (microphone, stopTime) in [(true, 105.0), (false, 105.0), (true, 104.0)] {
             let staticSource = RecorderFakeSource(), staticWriter = RecorderFakeWriter()
@@ -219,10 +222,32 @@ import ScreenshotModule
             staticSource.onStop = nil
         }
 
+        for channels in [1, 2, 3, 4] {
+            for planar in [false, true] {
+                for (bits, floating) in [(16, false), (24, false), (32, false), (32, true)] {
+                    for rate in [44100.0, 48000.0] {
+                        let pcmSource = RecorderFakeSource(), pcmWriter = RecorderFakeWriter()
+                        var pcmClock = CMTime.zero
+                        let pcmRecorder = VideoRecorder(source: pcmSource, writer: pcmWriter, now: { pcmClock })
+                        try await pcmRecorder.start(request, temporaryURL: tmp)
+                        try await pcmRecorder.setMicrophone(true)
+                        try pcmSource.frame(time: 0)
+                        pcmClock = CMTime(seconds: 0.1, preferredTimescale: 48000)
+                        pcmSource.audio?(try recorderPCM(channels: channels, bits: bits, planar: planar, rate: rate, floating: floating))
+                        try await pcmRecorder.setMicrophone(true)
+                        check(pcmWriter.audioSamples.contains { abs($0 - Float(0.5 / Double(channels))) < 0.015 }, "PCM downmix \(channels) \(bits) \(planar) \(rate)")
+                        check(pcmWriter.audioFormats.allSatisfy { $0.channelCount == 1 && $0.sampleRate == 48000 })
+                        _ = try await pcmRecorder.stop()
+                    }
+                }
+            }
+        }
+
         for (formatID, bits, channels): (AudioFormatID, UInt32, UInt32) in [(kAudioFormatMPEG4AAC, 0, 1), (kAudioFormatLinearPCM, 24, 1), (kAudioFormatLinearPCM, 16, 3), (kAudioFormatLinearPCM, 16, 1)] {
             let unsupportedSource = RecorderFakeSource(), unsupportedWriter = RecorderFakeWriter()
             var clock = CMTime.zero
-            let unsupported = VideoRecorder(source: unsupportedSource, writer: unsupportedWriter, now: { clock })
+            var diagnostics: [VideoAudioDiagnostic] = []
+            let unsupported = VideoRecorder(source: unsupportedSource, writer: unsupportedWriter, now: { clock }, diagnostics: { diagnostics.append($0) })
             var audioFailed = false
             var audioDisabledEvents = 0
             unsupported.onFailure = { _ in audioFailed = true }
@@ -250,11 +275,32 @@ import ScreenshotModule
             }
             check(abs(duration - 0.2) < 0.000001)
             check(unsupportedWriter.finished && !unsupportedWriter.cancelled && !audioFailed)
+            expectEqual(diagnostics.map(\.reason), ["format"])
+            expectEqual(diagnostics.first?.format?.formatID, formatID)
+            expectEqual(diagnostics.first?.format?.channels, channels)
+            expectEqual(diagnostics.first?.format?.bits, bits)
+            check(diagnostics.first?.format?.sampleRate == 48000)
+            check(diagnostics.first?.code != nil)
             expectEqual(unsupportedWriter.videoCount, 2)
             expectEqual(unsupportedWriter.audioSamples.count, 9600)
             check(unsupportedWriter.audioSamples.allSatisfy { $0 == 0 })
             expectEqual(audioDisabledEvents, 1)
         }
+
+        let converterSource = RecorderFakeSource(), converterWriter = RecorderFakeWriter()
+        var converterDiagnostics: [VideoAudioDiagnostic] = []
+        let converterFailure = VideoRecorder(source: converterSource, writer: converterWriter, now: { converterSource.hostTime },
+                                             diagnostics: { converterDiagnostics.append($0) }, makeAudioConverter: { _, _ in nil })
+        try await converterFailure.start(request, temporaryURL: tmp)
+        try await converterFailure.setMicrophone(true)
+        try converterSource.frame(time: 0)
+        try converterSource.feedAudio(amplitude: 0.5, start: 0, seconds: 0.02)
+        try converterSource.frame(time: 0.2)
+        _ = try await converterFailure.stop()
+        expectEqual(converterDiagnostics.map(\.reason), ["converter"])
+        expectEqual(converterDiagnostics.first?.code, (VideoRecorderError.writerFailed as NSError).code)
+        check(converterWriter.finished)
+        check(converterWriter.audioSamples.allSatisfy { $0 == 0 })
 
         let lateAudioSource = RecorderFakeSource(), lateAudioWriter = RecorderFakeWriter()
         let lateAudio = VideoRecorder(source: lateAudioSource, writer: lateAudioWriter, now: { lateAudioSource.hostTime })
@@ -275,7 +321,8 @@ import ScreenshotModule
             let skewedSource = RecorderFakeSource(), skewedWriter = RecorderFakeWriter()
             skewedWriter.audioFrameBudget = 48000
             var clock = CMTime(seconds: 100, preferredTimescale: 48000)
-            let skewed = VideoRecorder(source: skewedSource, writer: skewedWriter, now: { clock })
+            var diagnostics: [VideoAudioDiagnostic] = []
+            let skewed = VideoRecorder(source: skewedSource, writer: skewedWriter, now: { clock }, diagnostics: { diagnostics.append($0) })
             try await skewed.start(request, temporaryURL: tmp)
             try await skewed.setMicrophone(true)
             try skewedSource.frame(time: 100)
@@ -293,6 +340,7 @@ import ScreenshotModule
             check(skewedWriter.finished && !skewedWriter.cancelled)
             check(skewedWriter.audioSamples.allSatisfy { $0 == 0 })
             expectEqual(skewedWriter.audioSamples.count, 9600)
+            expectEqual(diagnostics.map(\.reason), ["clock"])
         }
 
         let aheadSource = RecorderFakeSource(), aheadWriter = RecorderFakeWriter()
@@ -602,4 +650,35 @@ private actor RecorderMicrophoneGate {
         await withCheckedContinuation { entered = $0 }
     }
     func release() { gate?.resume(); gate = nil }
+}
+
+private func recorderPCM(channels: Int, bits: Int, planar: Bool, rate: Double, floating: Bool) throws -> CMSampleBuffer {
+    let count = 2048, bytes = bits / 8
+    let stride = bytes * (planar ? 1 : channels)
+    var asbd = AudioStreamBasicDescription(mSampleRate: rate, mFormatID: kAudioFormatLinearPCM,
+        mFormatFlags: (floating ? kAudioFormatFlagIsFloat : kAudioFormatFlagIsSignedInteger) | kAudioFormatFlagIsPacked | (planar ? kAudioFormatFlagIsNonInterleaved : 0),
+        mBytesPerPacket: UInt32(stride), mFramesPerPacket: 1, mBytesPerFrame: UInt32(stride), mChannelsPerFrame: UInt32(channels), mBitsPerChannel: UInt32(bits), mReserved: 0)
+    var description: CMAudioFormatDescription?
+    expectEqual(CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &description), noErr)
+    let buffers = AudioBufferList.allocate(maximumBuffers: planar ? channels : 1)
+    defer { for buffer in buffers { buffer.mData?.deallocate() }; buffers.unsafeMutablePointer.deallocate() }
+    for index in 0..<buffers.count {
+        let data = UnsafeMutableRawPointer.allocate(byteCount: count * stride, alignment: 8)
+        data.initializeMemory(as: UInt8.self, repeating: 0, count: count * stride)
+        buffers[index] = AudioBuffer(mNumberChannels: UInt32(planar ? 1 : channels), mDataByteSize: UInt32(count * stride), mData: data)
+        for frame in 0..<count {
+            for channel in 0..<(planar ? 1 : channels) where (planar ? index : channel) == channels - 1 {
+                let offset = frame * stride + channel * bytes
+                let value: UInt32 = floating ? Float(0.5).bitPattern : UInt32(1 << (bits - 2))
+                for byte in 0..<bytes { data.storeBytes(of: UInt8(truncatingIfNeeded: value >> (byte * 8)), toByteOffset: offset + byte, as: UInt8.self) }
+            }
+        }
+    }
+    var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: Int32(rate)), presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+    var sample: CMSampleBuffer?
+    expectEqual(CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil, formatDescription: description, sampleCount: count, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &sample), noErr)
+    let result = try require(sample)
+    expectEqual(CMSampleBufferSetDataBufferFromAudioBufferList(result, blockBufferAllocator: kCFAllocatorDefault, blockBufferMemoryAllocator: kCFAllocatorDefault, flags: 0, bufferList: buffers.unsafePointer), noErr)
+    expectEqual(CMSampleBufferSetDataReady(result), noErr)
+    return result
 }
