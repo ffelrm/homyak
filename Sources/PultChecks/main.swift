@@ -52,6 +52,7 @@ func makeStore() throws -> ClipStore {
 MainActor.assumeIsolated {
     let focusedSuites: [String: [(String, @MainActor () throws -> Void)]] = [
         "--update-now-checks": [("update now", updateNowChecks), ("update settings", updateSettingsChecks)],
+        "--settings-selection-checks": [("settings selection", settingsSelectionChecks), ("settings review", settingsReviewChecks)],
         "--settings-frame-checks": [("settings frames", settingsFrameChecks)],
         "--lifecycle-checks": [("lifecycle", lifecycleChecks)],
         "--clipboard-snippet-checks": [("hotkeys", reviewHotkeyRegressions), ("snippet conflicts", reviewSnippetSaveConflicts), ("snippets", snippetChecks)]
@@ -132,7 +133,7 @@ MainActor.assumeIsolated {
         ("copyless content", copyLessContentChecks), ("copyless protections", copyLessProtectionChecks),
         ("copyless format and prune", copyLessFormatAndPruneChecks), ("copyless cleanup", copyLessCleanupChecks),
         ("copyless unknown layout", copyLessUnknownLayoutChecks), ("copyless pin collisions", copyLessPinCollisionChecks),
-        ("screenshots", screenshotChecks), ("settings review", settingsReviewChecks),
+        ("screenshots", screenshotChecks), ("settings review", settingsReviewChecks), ("settings selection", settingsSelectionChecks),
         ("установленные раскладки", layoutInstalledChecks),
         ("layout learning", layoutLearningChecks), ("layout", layoutChecks), ("layout selection", layoutSelectionChecks), ("layout queue", layoutQueueChecks), ("layout keyboard safety", layoutKeyboardSafetyChecks),
         ("round5 secret representations", round5SecretRepresentations), ("round5 secret duplicate", round5SecretDuplicate),

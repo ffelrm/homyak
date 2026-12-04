@@ -21,6 +21,9 @@ import LayoutModule
                             brathPreferences: BrathPreferences(defaults: defaults))
     func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
     let children = descendants(view)
+    let pause = try require(children.compactMap { $0 as? NSButton }.first { $0.title == "Приостановить запись" })
+    check(pause.isEnabled)
+    expectEqual(pause.state, .on)
     check(children.compactMap { $0 as? NSTextField }.contains { $0.stringValue == "Части Хомяка" })
     check(BrathPreferences(defaults: defaults).isEnabled, "Brath включён по умолчанию")
     check(children.compactMap { $0 as? NSButton }.contains { $0.identifier?.rawValue == "brathEnabled" && $0.state == .on }, "выключатель Brath виден и включён при пустых настройках")
@@ -36,11 +39,13 @@ import LayoutModule
         NSApp.sendAction(try require(checkbox.action), to: checkbox.target, from: checkbox)
         check(!defaults.bool(forKey: key), "выбор \(title) сохранён")
     }
+    check(!pause.isEnabled, "пауза недоступна при выключенной истории буфера")
+    expectEqual(pause.state, .on)
     check(settings.recordingPaused, "выключатель части не меняет временную паузу")
     check(!settings.layoutAutoSwitch, "выключатель части не меняет автоперевод")
     let restored = PultSettings(defaults: defaults)
     check(!restored.clipboardEnabled && !restored.screenshotsEnabled && !restored.layoutEnabled, "выбор частей переживает запуск")
-    for (section, heading) in [("clipboard", "История буфера"), ("screenshots", "Снимок области"), ("layout", "Раскладка")] {
+    for (section, heading) in [("clipboard", "История буфера"), ("screenshots", "Снимок области"), ("layout", "Автопереключение")] {
         view.selectSection(section)
         check(descendants(view).compactMap { $0 as? NSTextField }.contains { $0.stringValue == heading }, "настройки выключенной части доступны: \(section)")
     }
@@ -52,6 +57,8 @@ import LayoutModule
         let checkbox = try require(children.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == key })
         expectEqual(checkbox.state, .on)
     }
+    check(pause.isEnabled, "пауза доступна после включения истории буфера")
+    expectEqual(pause.state, .on)
     try stoppedClipboardWorkChecks(settings: settings)
     try moduleLifecycleChecks(settings: settings)
 }

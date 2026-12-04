@@ -68,8 +68,9 @@ import PultSettingsUI
             for control in views(settingsView).compactMap({ $0 as? NSControl }) where control is NSTextField || control is NSButton {
                 let heading = control.identifier?.rawValue == "settingsSectionHeading"
                 let font = try require(control.font)
-                let expected = NSFont.systemFont(ofSize: 13, weight: heading ? .semibold : .regular)
-                check(font.pointSize == 13 && NSFontManager.shared.weight(of: font) == NSFontManager.shared.weight(of: expected), "attached settings controls share size and weight in both themes")
+                let size: CGFloat = control.identifier?.rawValue == "settingsNote" ? 12 : 13
+                let expected = NSFont.systemFont(ofSize: size, weight: heading ? .semibold : .regular)
+                check(font.pointSize == size && NSFontManager.shared.weight(of: font) == NSFontManager.shared.weight(of: expected), "attached settings controls share size and weight in both themes")
             }
         }
     }
