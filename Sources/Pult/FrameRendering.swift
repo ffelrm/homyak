@@ -156,21 +156,65 @@ private final class FrameDefaults: UserDefaults {
 
 @MainActor private final class VideoFixtureCanvas: NSView {
     let selection: CGRect
-    init(size: CGSize, selection: CGRect) {
+    let selecting: Bool
+    init(size: CGSize, selection: CGRect, selecting: Bool) {
         self.selection = selection
+        self.selecting = selecting
         super.init(frame: CGRect(origin: .zero, size: size))
     }
     required init?(coder: NSCoder) { fatalError() }
+    private func bar(_ rect: CGRect, _ color: NSColor) {
+        color.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
+    }
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill()
-        bounds.fill()
         NSColor.textBackgroundColor.setFill()
-        selection.fill()
-        NSColor.controlAccentColor.setStroke()
-        let border = NSBezierPath(rect: selection)
-        border.lineWidth = 2
-        border.stroke()
-        ("Область записи" as NSString).draw(at: CGPoint(x: selection.minX + 24, y: selection.maxY - 44), withAttributes: [.font: NSFont.systemFont(ofSize: 16), .foregroundColor: NSColor.labelColor])
+        bounds.fill()
+        NSColor.windowBackgroundColor.setFill()
+        CGRect(x: 0, y: 0, width: 168, height: bounds.height).fill()
+        NSColor.separatorColor.setFill()
+        CGRect(x: 168, y: 0, width: 1, height: bounds.height).fill()
+        let ink = NSColor.labelColor.withAlphaComponent(0.14)
+        let soft = NSColor.labelColor.withAlphaComponent(0.08)
+        for row in 0..<14 {
+            let y = bounds.height - 40 - CGFloat(row) * 36
+            NSColor.systemTeal.withAlphaComponent(0.55).setFill()
+            NSBezierPath(ovalIn: CGRect(x: 14, y: y - 6, width: 22, height: 22)).fill()
+            bar(CGRect(x: 44, y: y + 6, width: CGFloat(60 + (row * 37) % 70), height: 7), ink)
+            bar(CGRect(x: 44, y: y - 6, width: CGFloat(80 + (row * 53) % 50), height: 6), soft)
+        }
+        let widths: [CGFloat] = [420, 360, 480, 300, 440, 390, 260, 470, 340, 410, 380, 450, 320, 400, 360]
+        for (index, width) in widths.enumerated() {
+            let y = bounds.height - 36 - CGFloat(index) * 34
+            let mine = index % 4 == 2
+            let x: CGFloat = mine ? bounds.width - 24 - width * 0.7 : 196
+            let bubble = CGRect(x: x, y: y - 10, width: width * (mine ? 0.7 : 1), height: 24)
+            (mine ? NSColor.controlAccentColor.withAlphaComponent(0.22) : soft).setFill()
+            NSBezierPath(roundedRect: bubble, xRadius: 10, yRadius: 10).fill()
+            bar(CGRect(x: bubble.minX + 12, y: bubble.midY - 3, width: bubble.width - 60, height: 6), ink)
+        }
+        NSColor.systemOrange.withAlphaComponent(0.65).setFill()
+        NSBezierPath(roundedRect: CGRect(x: 196, y: 150, width: 150, height: 96), xRadius: 10, yRadius: 10).fill()
+        ("Область записи" as NSString).draw(at: CGPoint(x: selection.minX + 24, y: selection.maxY - 40), withAttributes: [.font: NSFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: NSColor.labelColor])
+        if selecting {
+            let shade = NSBezierPath(rect: bounds)
+            shade.append(NSBezierPath(rect: selection)); shade.windingRule = .evenOdd
+            NSColor.black.withAlphaComponent(0.7).setFill(); shade.fill()
+            NSColor.white.setStroke()
+            let outline = NSBezierPath(rect: selection.insetBy(dx: 0.5, dy: 0.5)); outline.lineWidth = 1; outline.stroke()
+            for point in [CGPoint(x: selection.minX, y: selection.minY), CGPoint(x: selection.midX, y: selection.minY), CGPoint(x: selection.maxX, y: selection.minY),
+                          CGPoint(x: selection.minX, y: selection.midY), CGPoint(x: selection.maxX, y: selection.midY),
+                          CGPoint(x: selection.minX, y: selection.maxY), CGPoint(x: selection.midX, y: selection.maxY), CGPoint(x: selection.maxX, y: selection.maxY)] {
+                let shape = NSBezierPath(roundedRect: CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6), xRadius: 1, yRadius: 1)
+                NSColor.white.setFill(); shape.fill()
+                NSColor.black.withAlphaComponent(0.5).setStroke(); shape.lineWidth = 1; shape.stroke()
+            }
+        } else {
+            NSColor.controlAccentColor.setStroke()
+            let border = NSBezierPath(rect: selection.insetBy(dx: -1, dy: -1))
+            border.lineWidth = 2
+            border.stroke()
+        }
     }
 }
 
@@ -406,17 +450,41 @@ private final class FrameDefaults: UserDefaults {
         ]
         for (name, state, edge) in videoFixtures {
             let selection = CGRect(x: 80, y: edge ? 24 : 132, width: 640, height: 320)
-            let view = VideoFixtureCanvas(size: CGSize(width: 800, height: 540), selection: selection)
+            let selecting: Bool
+            if case .ready = state { selecting = true } else { selecting = false }
+            let view = VideoFixtureCanvas(size: CGSize(width: 800, height: 540), selection: selection, selecting: selecting)
             let controls = VideoControlsView()
             controls.update(state, spaceHoldAvailable: true)
             controls.frame = VideoControlsPlacement.frame(selection: selection, visibleFrame: view.bounds.insetBy(dx: 0, dy: 20))
             view.addSubview(controls)
+            var auraRendered = false
+            if case let .recording(_, microphone, failure) = state, microphone, failure == nil {
+                let mic = controls.microphoneFrame.offsetBy(dx: controls.frame.minX, dy: controls.frame.minY)
+                let speaking = VoiceAuraUniforms(time: 5.2, scale: 0.364, amplitude: 0.75, frequency: 1.25, brightness: 1.5, opacity: 1, zoom: 1)
+                if let image = VoiceAuraRender.image(uniforms: speaking, dark: appearanceName == .darkAqua, pixels: 300) {
+                    let aura = NSImageView(frame: CGRect(x: mic.midX - 20, y: mic.midY - 20, width: 40, height: 40))
+                    aura.image = NSImage(cgImage: image, size: CGSize(width: 40, height: 40))
+                    aura.imageScaling = .scaleAxesIndependently
+                    view.addSubview(aura)
+                    auraRendered = true
+                }
+            }
             let window = FrameSettingsWindow(contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.appearance = appearance
             window.contentView = view
-            controlGeometry[name] = ["panelInsideSelection": selection.contains(controls.frame), "panelVisible": view.bounds.contains(controls.frame), "auraRendered": false]
+            controlGeometry[name] = ["panelInsideSelection": selection.contains(controls.frame), "panelVisible": view.bounds.contains(controls.frame), "auraRendered": auraRendered]
             _ = try capture(name, view: view)
+            let url = folder.appendingPathComponent(name + ".png")
+            if let rep = NSBitmapImageRep(data: try Data(contentsOf: url)), let full = rep.cgImage {
+                let around = controls.frame.insetBy(dx: -56, dy: 0)
+                let top = min(view.bounds.height, controls.frame.maxY + 44), bottom = max(0, controls.frame.minY - 28)
+                let left = max(0, around.minX), right = min(view.bounds.width, around.maxX)
+                let rect = CGRect(x: left * 2, y: (view.bounds.height - top) * 2, width: (right - left) * 2, height: (top - bottom) * 2)
+                if let cropped = full.cropping(to: rect), let data = NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:]) {
+                    try data.write(to: folder.appendingPathComponent(name + "-close.png"), options: .atomic)
+                }
+            }
         }
         rendering.search("")
         rendering.select(ids: [model.filtered[0].id])
