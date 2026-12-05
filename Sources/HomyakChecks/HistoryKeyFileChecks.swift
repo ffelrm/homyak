@@ -179,21 +179,23 @@ func historyKeyFileChecks() throws {
     expectEqual(try duplicateCipher.decrypt(duplicateEncrypted), plaintext)
 
     for status in [errSecAuthFailed, errSecUserCanceled, errSecNotAvailable] {
-        let fallback = path("add-failed-\(status)")
-        var fallbackReads = 0
-        var attemptedKey: Data?
-        let fallbackCipher = try HistoryKeyFile.loadOrCreate(at: fallback, readKeychain: {
-            fallbackReads += 1
-            throw HistoryKeyError.unavailable(errSecItemNotFound)
-        }, addKeychain: { data in attemptedKey = data; return status })
-        let fallbackBytes = try Data(contentsOf: fallback)
-        expectEqual(fallbackReads, 1)
-        expectEqual(fallbackBytes.count, 32)
-        expectEqual(attemptedKey, fallbackBytes)
-        expectEqual(try permissions(fallback), 0o600)
-        expectEqual(try fallbackCipher.decrypt(HistoryCipher(key: fallbackBytes).encrypt(plaintext)), plaintext)
-        let fallbackAgain = try HistoryKeyFile.loadOrCreate(at: fallback, readKeychain: unexpectedKeychain, addKeychain: unexpectedKeychainAdd)
-        expectEqual(try fallbackAgain.decrypt(HistoryCipher(key: fallbackBytes).encrypt(plaintext)), plaintext)
+        let failed = path("add-failed-\(status)")
+        var failedReads = 0
+        var attemptedKeys: [Data] = []
+        for _ in 0..<2 {
+            do {
+                _ = try HistoryKeyFile.loadOrCreate(at: failed, readKeychain: {
+                    failedReads += 1
+                    throw HistoryKeyError.unavailable(errSecItemNotFound)
+                }, addKeychain: { data in attemptedKeys.append(data); return status })
+                check(false, "keychain add failure must stop key creation")
+            } catch HistoryKeyError.unavailable(let actual) { expectEqual(actual, status) }
+            catch { check(false, "keychain add status must be preserved") }
+            check(!manager.fileExists(atPath: failed.path))
+        }
+        expectEqual(failedReads, 2)
+        expectEqual(attemptedKeys.count, 2)
+        check(attemptedKeys.allSatisfy { $0.count == 32 })
     }
 
     for malformedDuplicate in [false, true] {

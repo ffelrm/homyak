@@ -52,9 +52,8 @@ public enum HistoryKeyFile {
                 key = generated
             case errSecDuplicateItem:
                 key = try readKeychain()
-            default:
-                Logger(subsystem: "local.pult", category: "history-key").error("history.key: could not add key to keychain")
-                key = generated
+            case let status:
+                throw HistoryKeyError.unavailable(status)
             }
         }
         guard key.count == 32 else { throw HistoryKeyError.invalidKey }
