@@ -121,8 +121,8 @@ public enum VoiceAuraRender {
         targetLevel = 0
         view.isPaused = true
         canvas.layer?.opacity = 0
-        panel.setFrame(CGRect(x: microphoneFrame.midX - 20, y: microphoneFrame.midY - 20, width: 40, height: 40), display: false)
-        panel.contentView?.bounds = CGRect(x: 0, y: 0, width: 150, height: 150)
+        panel.setFrame(VoiceAuraPlacement.ring(around: microphoneFrame), display: false)
+        panel.contentView?.bounds = CGRect(x: 0, y: 0, width: VoiceAuraPlacement.canvas, height: VoiceAuraPlacement.canvas)
         panel.level = NSWindow.Level(rawValue: max(NSWindow.Level.screenSaver.rawValue, Int(CGShieldingWindowLevel())) + 3)
         panel.orderFrontRegardless()
         resizeDrawable()

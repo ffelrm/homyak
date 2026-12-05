@@ -62,6 +62,11 @@ public enum VoiceAuraLevel {
 
 public enum VoiceAuraPlacement {
     public static let canvas: CGFloat = 150, gap: CGFloat = 70
+    public static let ringSize: CGFloat = 72
+
+    public static func ring(around microphone: CGRect) -> CGRect {
+        CGRect(x: microphone.midX - ringSize / 2, y: microphone.midY - ringSize / 2, width: ringSize, height: ringSize)
+    }
 
     public static func frame(selection: CGRect, screen: CGRect) -> CGRect {
         let x = max(screen.minX, min(selection.midX - canvas / 2, screen.maxX - canvas))

@@ -449,7 +449,7 @@ private final class FrameDefaults: UserDefaults {
             ("10-video-audio-off", .recording(elapsed: 12, microphone: false, audioFailure: "микрофон недоступен"), false)
         ]
         for (name, state, edge) in videoFixtures {
-            let selection = CGRect(x: 80, y: edge ? 24 : 132, width: 640, height: 320)
+            let selection = CGRect(x: 80, y: edge ? 24 : 160, width: 640, height: 320)
             let selecting: Bool
             if case .ready = state { selecting = true } else { selecting = false }
             let view = VideoFixtureCanvas(size: CGSize(width: 800, height: 540), selection: selection, selecting: selecting)
@@ -462,8 +462,8 @@ private final class FrameDefaults: UserDefaults {
                 let mic = controls.microphoneFrame.offsetBy(dx: controls.frame.minX, dy: controls.frame.minY)
                 let speaking = VoiceAuraUniforms(time: 5.2, scale: 0.364, amplitude: 0.75, frequency: 1.25, brightness: 1.5, opacity: 1, zoom: 1)
                 if let image = VoiceAuraRender.image(uniforms: speaking, dark: appearanceName == .darkAqua, pixels: 300) {
-                    let aura = NSImageView(frame: CGRect(x: mic.midX - 20, y: mic.midY - 20, width: 40, height: 40))
-                    aura.image = NSImage(cgImage: image, size: CGSize(width: 40, height: 40))
+                    let aura = NSImageView(frame: VoiceAuraPlacement.ring(around: mic))
+                    aura.image = NSImage(cgImage: image, size: aura.bounds.size)
                     aura.imageScaling = .scaleAxesIndependently
                     view.addSubview(aura)
                     auraRendered = true
@@ -477,8 +477,9 @@ private final class FrameDefaults: UserDefaults {
             _ = try capture(name, view: view)
             let url = folder.appendingPathComponent(name + ".png")
             if let rep = NSBitmapImageRep(data: try Data(contentsOf: url)), let full = rep.cgImage {
-                let around = controls.frame.insetBy(dx: -56, dy: 0)
-                let top = min(view.bounds.height, controls.frame.maxY + 44), bottom = max(0, controls.frame.minY - 28)
+                let mic = controls.microphoneFrame.offsetBy(dx: controls.frame.minX, dy: controls.frame.minY)
+                let around = controls.frame.union(VoiceAuraPlacement.ring(around: mic)).insetBy(dx: -24, dy: -16)
+                let top = min(view.bounds.height, around.maxY), bottom = max(0, around.minY)
                 let left = max(0, around.minX), right = min(view.bounds.width, around.maxX)
                 let rect = CGRect(x: left * 2, y: (view.bounds.height - top) * 2, width: (right - left) * 2, height: (top - bottom) * 2)
                 if let cropped = full.cropping(to: rect), let data = NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:]) {

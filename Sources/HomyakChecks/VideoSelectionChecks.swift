@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import CoreGraphics
 import ScreenshotModule
 
@@ -7,7 +7,6 @@ import ScreenshotModule
     let normal = CGRect(x: 300, y: 300, width: 640, height: 360)
     let placed = VideoControlsPlacement.frame(selection: normal, visibleFrame: visible)
     expectEqual(placed.midX, normal.midX)
-    expectEqual(placed.maxY, normal.minY - 14)
     let edge = CGRect(x: 300, y: 80, width: 640, height: 360)
     let inside = VideoControlsPlacement.frame(selection: edge, visibleFrame: visible)
     check(edge.contains(inside))
@@ -17,6 +16,39 @@ import ScreenshotModule
     let negativeArea = CGRect(x: -1600, y: -190, width: 640, height: 360)
     check(negative.contains(VideoControlsPlacement.frame(selection: negativeArea, visibleFrame: negative)))
     check(negativeArea.contains(VideoControlsPlacement.frame(selection: negativeArea, visibleFrame: negative)))
+    let controls = VideoControlsView()
+    expectEqual(normal.minY - (placed.minY + controls.capsuleFrame.maxY), 16)
+    expectEqual(inside.minY + controls.capsuleFrame.minY - edge.minY, 16)
+    controls.update(.recording(elapsed: 12, microphone: true, audioFailure: nil))
+    let action = try require(controls.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Стоп" })
+    let status = try require(controls.subviews.compactMap { $0 as? NSTextField }.first)
+    let ring = VoiceAuraPlacement.ring(around: controls.microphoneFrame)
+    check(controls.bounds.contains(ring))
+    check(!ring.intersects(action.frame))
+    check(!ring.intersects(status.frame))
+    expectEqual(ring.size, CGSize(width: 72, height: 72))
+    expectEqual(ring.midX, controls.microphoneFrame.midX)
+    expectEqual(ring.midY, controls.microphoneFrame.midY)
+    expectEqual(ring.maxY - controls.capsuleFrame.maxY, 12)
+    for selection in [normal, edge, full, negativeArea] {
+        let screen = selection == negativeArea ? negative : visible
+        let panel = VideoControlsPlacement.frame(selection: selection, visibleFrame: screen)
+        let onScreen = ring.offsetBy(dx: panel.minX, dy: panel.minY)
+        check(screen.contains(onScreen))
+        if panel.minY + controls.capsuleFrame.maxY < selection.minY { check(!onScreen.intersects(selection)) }
+        else { check(selection.contains(onScreen)) }
+    }
+    controls.update(.saving)
+    check(controls.subviews.compactMap { $0 as? NSButton }.allSatisfy { !$0.isEnabled })
+    expectEqual(status.stringValue, VideoText.saving)
+    controls.update(.starting)
+    expectEqual(status.stringValue, "Запускаю…")
+    check(action.isEnabled)
+    controls.update(.recording(elapsed: 12, microphone: false, audioFailure: "нет доступа"))
+    let mic = try require(controls.subviews.compactMap { $0 as? NSButton }.first { $0 !== action })
+    check(!mic.isEnabled)
+    expectEqual(mic.toolTip, "Звук отключён: нет доступа")
+
     let main = (frame: CGRect(x: 0, y: 0, width: 1512, height: 982), displayID: CGDirectDisplayID(1))
     let side = (frame: CGRect(x: 1512, y: 0, width: 1920, height: 1080), displayID: CGDirectDisplayID(2))
     var m = VideoSelectionModel(screens: [main, side])
