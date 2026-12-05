@@ -242,8 +242,9 @@ public final class LayoutCurrentSource: @unchecked Sendable {
 }
 
 public enum LayoutDecision {
-    public static func conversion(_ strokes: [LayoutStroke], current: LayoutLanguage, table: LayoutTable, rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, known: (String, LayoutLanguage) -> Bool) -> (reason: LayoutCandidate.ConversionReason?, suffix: [LayoutReplayStroke], rejection: LayoutLogEvent?) {
+    public static func conversion(_ strokes: [LayoutStroke], current: LayoutLanguage, table: LayoutTable, rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, attached: Bool = false, known: (String, LayoutLanguage) -> Bool) -> (reason: LayoutCandidate.ConversionReason?, suffix: [LayoutReplayStroke], rejection: LayoutLogEvent?) {
         guard let candidate = candidate(strokes, current: current, table: table, rule: rule) else { return (nil, [], nil) }
+        if attached, candidate.original.count == 1, (rule ?? vocabulary?.action(for: candidate.original)) == nil { return (nil, [], nil) }
         let decision = candidate.conversion(rule: rule, vocabulary: vocabulary, previousContext: previousContext, known: known)
         let reason = decision.reason
         guard current == .english, rule == nil, vocabulary?.action(for: candidate.original) == nil,

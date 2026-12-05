@@ -577,6 +577,7 @@ public final class LayoutModule {
             return
         }
         let previousContext = state.previousWordContext(before: job.plan)
+        let attached = state.attachedToPreviousWord(job.plan)
         lock.unlock()
         var answers: [LayoutLanguage: Bool] = [:]
         let rule = LayoutDecision.rule(for: job.candidate.original, command: job.command, vocabulary: settings.layoutVocabulary)
@@ -599,7 +600,7 @@ public final class LayoutModule {
             }
             decision = (allowed ? .knownWord : nil, [], nil)
         } else {
-            decision = job.command ? (reason: rule == .keep ? nil : LayoutCandidate.ConversionReason.knownWord, suffix: [LayoutReplayStroke](), rejection: Optional<LayoutLogEvent>.none) : LayoutDecision.conversion(job.plan.word, current: job.candidate.language, table: decisionTable, rule: rule, vocabulary: settings.layoutVocabulary, previousContext: previousContext) { [self] text, language in
+            decision = job.command ? (reason: rule == .keep ? nil : LayoutCandidate.ConversionReason.knownWord, suffix: [LayoutReplayStroke](), rejection: Optional<LayoutLogEvent>.none) : LayoutDecision.conversion(job.plan.word, current: job.candidate.language, table: decisionTable, rule: rule, vocabulary: settings.layoutVocabulary, previousContext: previousContext, attached: attached) { [self] text, language in
                 let known = dictionaryCache.known(text, language: language) {
                     guard let dictionary = dictionaries[language] else { return false }
                     return NSSpellChecker.shared.checkSpelling(of: text, startingAt: 0, language: dictionary, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound

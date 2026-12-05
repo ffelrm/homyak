@@ -373,6 +373,15 @@ public struct LayoutTypingState {
               contextHistory[start..<(start + plan.word.count)].map(\.stroke) == plan.word else { return .unknown }
         return previousWordContext(before: start)
     }
+    public func attachedToPreviousWord(_ plan: LayoutCorrection) -> Bool {
+        let start = contextHistory.count - plan.word.count - 1 - plan.tail.count
+        guard start >= 2, start + plan.word.count < contextHistory.count,
+              contextHistory[start..<(start + plan.word.count)].map(\.stroke) == plan.word else { return false }
+        let separator = contextHistory[start - 1]
+        let before = contextHistory[start - 2]
+        let digit = !before.stroke.shift && [18, 19, 20, 21, 22, 23, 25, 26, 28, 29].contains(before.stroke.code)
+        return separator.boundary && separator.stroke.code != 49 && (before.letter || digit)
+    }
     private func previousWordContext(before index: Int) -> LayoutWordContext {
         guard index >= 0, index <= contextHistory.count else { return .unknown }
         var prefix = contextPrefix
