@@ -27,6 +27,7 @@ mkdir -p "$BRATH/Contents/MacOS"
 cp "$BIN/Brath" "$BRATH/Contents/MacOS/Brath"
 cp "$ROOT/Resources/Brath-Info.plist" "$BRATH/Contents/Info.plist"
 mkdir -p "$APP/Contents/Resources"
+cp "$ROOT/Resources/layout-lexicon-shared.txt" "$APP/Contents/Resources/layout-lexicon-shared.txt"
 mkdir -p "$APP/Contents/Resources/ThirdParty"
 cp "$ROOT/Resources/ThirdParty/LiveKit-Aura-NOTICE.txt" "$APP/Contents/Resources/ThirdParty/LiveKit-Aura-NOTICE.txt"
 for LANGUAGE in ru en; do
@@ -38,9 +39,13 @@ rm -rf "$HELPER/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$
 if [ -n "${HOMYAK_FEED_URL:-}" ]; then
   python3 "$ROOT/scripts/release_support.py" configure-feed "$APP/Contents/Info.plist" "$HELPER/Contents/Info.plist" "$HOMYAK_FEED_URL"
 fi
-if [ "${HOMYAK_WITH_SEED:-1}" = 1 ] && [ -f "$ROOT/local/layout-seed.txt" ]; then
-  mkdir -p "$APP/Contents/Resources"
-  cp "$ROOT/local/layout-seed.txt" "$APP/Contents/Resources/layout-seed.txt"
+if [ "${HOMYAK_WITH_SEED:-1}" = 1 ]; then
+  if [ -f "$ROOT/local/layout-seed.txt" ]; then
+    cp "$ROOT/local/layout-seed.txt" "$APP/Contents/Resources/layout-seed.txt"
+  fi
+  if [ -f "$ROOT/local/layout-lexicon.txt" ]; then
+    cp "$ROOT/local/layout-lexicon.txt" "$APP/Contents/Resources/layout-lexicon-personal.txt"
+  fi
 fi
 IDENTITY="${HOMYAK_SIGN_IDENTITY:-}"
 if [ -z "$IDENTITY" ]; then

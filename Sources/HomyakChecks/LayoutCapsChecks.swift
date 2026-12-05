@@ -21,7 +21,7 @@ func layoutCapsChecks(table: LayoutTable) throws {
             if text.rangeOfCharacter(from: .letters) == nil { return true }
             return language == .russian && ["привет", "будет", "бж"].contains(text)
         })
-        let expectedQueries = original.rangeOfCharacter(from: .letters) == nil ? [alternate.lowercased()] : [original.lowercased(), alternate.lowercased()]
+        let expectedQueries = original == "Ghbdtn" ? ["ghbdtn", "Ghbdtn", "привет"] : original.rangeOfCharacter(from: .letters) == nil ? [alternate.lowercased()] : [original.lowercased(), alternate.lowercased()]
         expectEqual(queries, expectedQueries)
         var language = LayoutLanguage.english
         var text = original

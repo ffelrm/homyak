@@ -21,6 +21,6 @@ public extension LayoutTypingState {
         guard strokes.count <= 64, letters(beginning), letters(ending), letters(alternate),
               !beginning.dropFirst().contains(where: { $0.isUppercase }),
               !alternate.dropFirst().contains(where: { $0.isUppercase }) else { return nil }
-        return LayoutMixedWord(strokes: strokes, candidate: LayoutCandidate(original: beginning + ending, alternate: alternate, language: current.other, mixed: true))
+        return LayoutMixedWord(strokes: strokes, candidate: LayoutCandidate(original: beginning + ending, alternate: alternate, language: current.other, mixed: true, titleCase: LayoutCandidate.isTitleCase(beginning + ending)))
     }
 }

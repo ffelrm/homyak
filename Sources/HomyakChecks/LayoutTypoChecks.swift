@@ -3,6 +3,10 @@ import HomyakCore
 import LayoutModule
 
 func layoutTypoChecks(table: LayoutTable) throws {
+    try layoutLexiconChecks(table: table)
+    try layoutFrequencyChecks(table: table)
+    try layoutForeignTypoChecks(table: table)
+    try layoutDurableTypoUndoChecks(table: table)
     let suite = "HomyakTypoChecks.\(UUID().uuidString)"
     let defaults = try require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -13,8 +17,8 @@ func layoutTypoChecks(table: LayoutTable) throws {
     settings.layoutTypoFix = false
     check(!settings.layoutTypoFix)
     let neighbors = LayoutTypoFix.neighbors(of: 43, table: table)
-    expectEqual(Set(neighbors), Set<UInt16>([46, 47, 40, 37]))
-    expectEqual(Set(neighbors.map { table.string([LayoutStroke($0)], in: .russian) }), Set(["ь", "ю", "л", "д"]))
+    expectEqual(Set(neighbors), Set<UInt16>([46, 47]))
+    expectEqual(Set(neighbors.map { table.string([LayoutStroke($0)], in: .russian) }), Set(["ь", "ю"]))
     expectEqual(LayoutLogEvent.typoFix.rawValue, "typo fix")
     expectEqual(LayoutLogEvent.typoAmbiguous.rawValue, "skip typo: ambiguous")
     func strokes(_ word: String, _ language: LayoutLanguage = .russian) throws -> [LayoutStroke] {
@@ -27,6 +31,22 @@ func layoutTypoChecks(table: LayoutTable) throws {
         }
         return (result.strokes.map { table.string($0, in: language) }, result.rejection)
     }
+    expectEqual(try result("мержить", words: ["мерзить"]).word, nil)
+    expectEqual(try result("приыет", words: ["привет", "причет"]).word, "привет")
+    expectEqual(try result("мкню", words: ["меню", "маню"]).word, "меню")
+    expectEqual(try result("работаб", words: ["работаю", "работал"]).word, "работаю")
+    expectEqual(try result("запушу", words: ["запкшу"]).word, nil)
+    expectEqual(try result("пушить", words: ["пкшить"]).word, nil)
+    expectEqual(try result("фичк", words: ["фичу"]).word, "фичу")
+    expectEqual(try result("нимбус", words: ["нимбкс"]).word, "нимбкс")
+    let sasha = LayoutDecision.conversion(try strokes("Cfif", .english), current: .english, table: table) { text, language in
+        language == .russian && text == "Саша"
+    }
+    expectEqual(sasha.reason, .knownWord)
+    let ivan = LayoutDecision.conversion(try strokes("Ivan", .english), current: .english, table: table) { text, language in
+        language == .english && text == "Ivan" || language == .russian && text == "шмфт"
+    }
+    expectEqual(ivan.reason, nil)
     expectEqual(try result("менб").word, "меню")
     expectEqual(try result("Менб").word, "Меню")
     expectEqual(try result("МЕНБ").word, "МЕНЮ")
@@ -36,7 +56,7 @@ func layoutTypoChecks(table: LayoutTable) throws {
     expectEqual(try result("менб", words: []).word, nil)
     expectEqual(try result("панина", words: ["Панина", "папина"]).word, nil)
     expectEqual(try result("Панина", words: ["Панина", "папина"]).word, nil)
-    expectEqual(try result("панина", words: ["папина"]).word, "папина")
+    expectEqual(try result("панина", words: ["папина"]).word, nil)
     expectEqual(try result("меб", words: ["мею"]).word, nil)
     expectEqual(try result("менб", enabled: false).word, nil)
     expectEqual(try result("vty,", language: .english).word, nil)
@@ -129,18 +149,55 @@ func layoutTypoChecks(table: LayoutTable) throws {
                 expectEqual(item.text ?? table.string([item.stroke], in: .russian), table.string([queued], in: .russian))
             }
             state.manualCompleted(undo, table: table)
-            var date = Date(timeIntervalSince1970: 0)
-            let vocabulary = LayoutVocabulary(defaults: LayoutTokenDefaults(), now: { date })
+            let date = Date(timeIntervalSince1970: 0)
+            let vocabularyDefaults = LayoutTokenDefaults()
+            let vocabulary = LayoutVocabulary(defaults: vocabularyDefaults, now: { date })
             let learning = LayoutLearning(vocabulary: vocabulary, report: { _ in })
-            for _ in 0..<2 {
-                learning.automatic(word: input.word, language: .russian, tokenLength: input.tokenLength, separated: input.separated, typo: true)
-                learning.undoTypo()
-                if !input.separated { learning.continued(by: LayoutStroke(49), table: table) }
-                learning.continued(by: LayoutStroke(0), table: table)
-                date.addTimeInterval(601)
-            }
+            learning.automatic(word: input.word, language: .russian, tokenLength: input.tokenLength, separated: input.separated, typo: true)
+            learning.undoTypo()
+            expectEqual(vocabulary.action(for: word), .keep)
+            vocabulary.flush()
+            let restarted = LayoutVocabulary(defaults: vocabularyDefaults, now: { date.addingTimeInterval(31 * 86400) })
+            expectEqual(restarted.action(for: word), .keep)
             expectEqual(vocabulary.action(for: word), .keep)
             expectEqual(try result(word, rule: vocabulary.action(for: word)).word, nil)
         }
+    }
+}
+
+private func layoutDurableTypoUndoChecks(table: LayoutTable) throws {
+    let original = String(repeating: "м", count: 60) + "менб"
+    let fixed = String(repeating: "м", count: 60) + "меню"
+    for language in [LayoutLanguage.russian, .english] {
+        let word = try require(table.strokes(for: original, in: .russian))
+        let replacement = try require(LayoutTypoFix.replacement(word, current: .russian, table: table, enabled: true, deadline: 1, now: { 0 }, known: { text, _ in text == fixed }).strokes)
+        var state = LayoutTypingState(report: { _ in })
+        for stroke in word { state.keyDown(stroke.code, flags: stroke.flags, table: table, language: language) }
+        let boundary = LayoutStroke(49)
+        _ = state.keyDown(boundary.code, flags: [], table: table, language: language)
+        var plan = LayoutCorrection(word: word, boundary: LayoutReplayStroke(boundary), now: 0)
+        plan.fixTypo(with: replacement, language: language == .english ? .russian : nil)
+        state.correctionCompleted(plan, from: language, table: table)
+        check(try require(state.manualReplacement(current: .russian, table: table)).undoesTypo)
+        let defaults = LayoutTokenDefaults()
+        let vocabulary = LayoutVocabulary(defaults: defaults)
+        let learning = LayoutLearning(vocabulary: vocabulary, report: { _ in })
+        let source = table.string(plan.word, in: language)
+        learning.automatic(word: source, language: language, typo: true)
+        learning.undoTypo()
+        expectEqual(vocabulary.action(for: source), .keep)
+        expectEqual(vocabulary.rules.first?.source, .manual)
+        vocabulary.flush()
+        struct Saved: Encodable { let rules: [String: LayoutRule] }
+        var rules = Dictionary(uniqueKeysWithValues: vocabulary.rules.map { (LayoutVocabulary.key($0.word), $0) })
+        for index in 0...2000 {
+            let word = "давление\(index)"
+            let data = try JSONSerialization.data(withJSONObject: ["word": word, "action": "keep", "source": "learned", "confirmations": 2, "date": Date.distantFuture.timeIntervalSinceReferenceDate])
+            rules[word] = try JSONDecoder().decode(LayoutRule.self, from: data)
+        }
+        defaults.set(try JSONEncoder().encode(Saved(rules: rules)), forKey: "layoutVocabulary")
+        let restarted = LayoutVocabulary(defaults: defaults)
+        expectEqual(restarted.action(for: source), .keep)
+        expectEqual(restarted.rules.filter { $0.source == .learned }.count, 2000)
     }
 }

@@ -38,6 +38,7 @@ def check_files(app):
     expected.update({key: "directory" for key in ["Contents/Helpers/Brath.app", brath, brath + "/MacOS", brath + "/_CodeSignature"]})
     expected.update({key: "file" for key in [brath + "/MacOS/Brath", brath + "/Info.plist", brath + "/_CodeSignature/CodeResources"]})
     expected["Contents/Resources"] = "directory"
+    expected["Contents/Resources/layout-lexicon-shared.txt"] = "file"
     expected["Contents/Resources/ThirdParty"] = "directory"
     expected["Contents/Resources/ThirdParty/LiveKit-Aura-NOTICE.txt"] = "file"
     for resources in ["Contents/Resources", helper + "/Resources"]:

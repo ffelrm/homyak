@@ -16,10 +16,18 @@ public struct LayoutCandidate {
     public let alternate: String
     public let language: LayoutLanguage
     public var mixed = false
+    public var titleCase = false
+    public static func isTitleCase(_ text: String) -> Bool {
+        text.first?.isUppercase == true && text.dropFirst().contains(where: { $0.isLowercase }) && text.dropFirst().allSatisfy { !$0.isUppercase }
+    }
+    public func dictionaryKnown(_ text: String, language: LayoutLanguage, known: (String, LayoutLanguage) -> Bool) -> Bool {
+        let lower = text.lowercased()
+        return known(lower, language) || (titleCase && known(lower.prefix(1).uppercased() + lower.dropFirst(), language))
+    }
     public var sourceLanguage: LayoutLanguage { mixed ? language.other : language }
     public func mixedConversion(auto: Bool = true, excluded: Bool = false, secure: Bool = false, rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, known: (String, LayoutLanguage) -> Bool?) -> Bool {
         guard mixed, LayoutDecision.allowed(auto: auto, excluded: excluded, secure: secure), (rule ?? vocabulary?.action(for: original)) != .keep else { return false }
-        return known(alternate.lowercased(), language.other) == true
+        return dictionaryKnown(alternate, language: language.other) { known($0, $1) == true }
     }
     public static let singleLetterWords: [LayoutLanguage: Set<String>] = [.russian: ["а", "в", "и", "к", "о", "с", "у", "я"], .english: ["a", "i"]]
     public func shouldConvert(rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, known: (String, LayoutLanguage) -> Bool) -> Bool {
@@ -28,7 +36,7 @@ public struct LayoutCandidate {
     public func conversionReason(rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, known: (String, LayoutLanguage) -> Bool) -> ConversionReason? {
         conversion(rule: rule, vocabulary: vocabulary, previousContext: previousContext, known: known).reason
     }
-    public func conversion(rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, known: (String, LayoutLanguage) -> Bool) -> Conversion {
+    public func conversion(rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, lexicon: LayoutLexicon = LayoutLexicon(url: nil), known: (String, LayoutLanguage) -> Bool) -> Conversion {
         if mixed { return Conversion(mixedConversion(rule: rule, vocabulary: vocabulary, known: known) ? .knownWord : nil) }
         if let rule = rule ?? vocabulary?.action(for: original) { return Conversion(rule == .convert ? .knownWord : nil) }
         let digits = (original + alternate).utf8.contains { (48...57).contains($0) }
@@ -38,18 +46,20 @@ public struct LayoutCandidate {
             if original.count == 1, alternate.count == 1 {
                 return Self.singleLetterWords[language]?.contains(text) ?? false
             }
-            return known(text, language)
+            return dictionaryKnown(text, language: language, known: known)
         }
         let originalKnown = original.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) && isKnown(original, language)
         if originalKnown {
             guard language == .english,
-                  !digits, vocabulary?.action(for: alternate) == nil,
-                  LayoutTerms.englishToRussianPairs[original.lowercased()] == alternate.lowercased(),
-                  isKnown(alternate, language.other) else { return Conversion() }
-            guard previousContext.permitsPairConversion else {
+                  !digits, vocabulary?.action(for: alternate) == nil else { return Conversion() }
+            let pair = LayoutTerms.englishToRussianPairs[original.lowercased()] == alternate.lowercased() && isKnown(alternate, language.other)
+            let frequency = lexicon.frequency(alternate, language: .russian)
+            let frequent = frequency >= 100 && max(lexicon.frequency(original, language: .english), 1) <= frequency / 20
+            guard pair || frequent else { return Conversion() }
+            guard pair ? previousContext.permitsPairConversion : previousContext == .language(.russian) else {
                 return Conversion(rejection: previousContext == .language(.english) ? .pairListPreviousEnglish : .pairListUnknownContext)
             }
-            return Conversion(.pairList)
+            return Conversion(pair ? .pairList : .knownWord)
         }
         if isKnown(alternate, language.other) { return Conversion(.knownWord) }
         guard !digits, vocabulary?.action(for: alternate) == nil else { return Conversion() }
@@ -62,13 +72,17 @@ public struct LayoutDictionaryCache {
     private var values: [Key: (Bool, UInt64)] = [:]
     private var tick: UInt64 = 0
     private let capacity: Int
+    private let lexicon: LayoutLexicon
     public var count: Int { values.count }
-    public init(capacity: Int = 2000) { self.capacity = max(1, capacity) }
+    public init(capacity: Int = 2000, lexicon: LayoutLexicon = LayoutLexicon(url: nil)) {
+        self.capacity = max(1, capacity)
+        self.lexicon = lexicon
+    }
     public mutating func known(_ text: String, language: LayoutLanguage, lookup: () -> Bool) -> Bool {
         tick &+= 1
         let key = Key(text: text, language: language)
         if let value = values[key] { values[key] = (value.0, tick); return value.0 }
-        let result = lookup()
+        let result = lexicon.contains(text, language: language) || lookup()
         if values.count >= capacity, let oldest = values.min(by: { $0.value.1 < $1.value.1 })?.key { values.removeValue(forKey: oldest) }
         values[key] = (result, tick)
         return result
@@ -119,6 +133,7 @@ public struct LayoutCorrection {
     public let previousContext: LayoutWordContext?
     public let mixedOriginal: String?
     public private(set) var typoWord: [LayoutStroke]?
+    public private(set) var typoLanguage: LayoutLanguage?
     public private(set) var wordSuffix: [LayoutReplayStroke] = []
     public private(set) var tail: [LayoutReplayStroke] = []
     public private(set) var released = false
@@ -129,9 +144,13 @@ public struct LayoutCorrection {
         self.previousContext = previousContext
         self.mixedOriginal = mixedOriginal
     }
-    public mutating func fixTypo(with strokes: [LayoutStroke]) {
+    public func target(from language: LayoutLanguage) -> LayoutLanguage {
+        typoWord == nil ? language.other : (typoLanguage ?? language)
+    }
+    public mutating func fixTypo(with strokes: [LayoutStroke], language: LayoutLanguage? = nil) {
         guard strokes.count == word.count, !released, !cancelled else { return }
         typoWord = strokes
+        typoLanguage = language
     }
     public mutating func preserveWordSuffix(_ suffix: [LayoutReplayStroke]) {
         guard suffix.count < word.count, Array(word.suffix(suffix.count)) == suffix.map(\.stroke) else { return }
@@ -153,7 +172,7 @@ public struct LayoutCorrection {
     }
     public var deletionCount: Int { word.count + (released ? 1 + tail.count : 0) }
     @discardableResult public func perform(table: LayoutTable, target: LayoutLanguage, select: () -> Bool, send: (LayoutReplayStroke) -> Bool) -> Bool {
-        guard !cancelled, !word.isEmpty, mixedOriginal != nil || typoWord != nil || select() else { return false }
+        guard !cancelled, !word.isEmpty, mixedOriginal != nil || (typoWord != nil && typoLanguage == nil) || select() else { return false }
         for _ in 0..<deletionCount { if !send(LayoutReplayStroke(LayoutStroke(51))) { return false } }
         for stroke in (typoWord ?? word).dropLast(wordSuffix.count) {
             if !send(LayoutReplayStroke(stroke, text: table.string([stroke], in: target))) { return false }

@@ -71,12 +71,13 @@ public final class LayoutLearning {
     }
     public func automatic(word: String, language: LayoutLanguage, tokenLength: Int? = nil, separated: Bool = true, early: Bool = false, typo: Bool = false) {
         let length = tokenLength ?? word.count
-        outcome = Self.eligible(word) && length <= 30 ? Outcome(word: word, tokenLength: length, language: language, automatic: true, converted: true, closed: !early, separated: separated, prefix: early ? word : nil, typo: typo) : nil
+        let eligible = typo ? LayoutVocabulary.valid(word) && length <= 64 : Self.eligible(word) && length <= 30
+        outcome = eligible ? Outcome(word: word, tokenLength: length, language: language, automatic: true, converted: true, closed: !early, separated: separated, prefix: early ? word : nil, typo: typo) : nil
     }
     public func undoTypo() {
-        guard var outcome, outcome.automatic, outcome.typo else { return }
-        outcome.converted = false
-        self.outcome = outcome
+        guard let outcome, outcome.automatic, outcome.typo else { return }
+        self.outcome = nil
+        if let event = vocabulary.keepAfterTypoUndo(outcome.word) { report(event) }
     }
     public func manual(word: String, source: LayoutLanguage, target: LayoutLanguage, excluded: Bool = false, closed: Bool = false, tokenLength: Int? = nil, separated: Bool = false, known: @escaping (String) -> Bool) {
         let length = tokenLength ?? word.count

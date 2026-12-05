@@ -242,20 +242,46 @@ public final class LayoutCurrentSource: @unchecked Sendable {
 }
 
 public enum LayoutDecision {
-    public static func conversion(_ strokes: [LayoutStroke], current: LayoutLanguage, table: LayoutTable, rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, known: (String, LayoutLanguage) -> Bool) -> (reason: LayoutCandidate.ConversionReason?, suffix: [LayoutReplayStroke], rejection: LayoutLogEvent?) {
-        guard let candidate = candidate(strokes, current: current, table: table, rule: rule) else { return (nil, [], nil) }
-        let decision = candidate.conversion(rule: rule, vocabulary: vocabulary, previousContext: previousContext, known: known)
+    public struct Result {
+        public let reason: LayoutCandidate.ConversionReason?
+        public let suffix: [LayoutReplayStroke]
+        public let rejection: LayoutLogEvent?
+        public let typo: [LayoutStroke]?
+        init(_ reason: LayoutCandidate.ConversionReason? = nil, suffix: [LayoutReplayStroke] = [], rejection: LayoutLogEvent? = nil, typo: [LayoutStroke]? = nil) {
+            self.reason = reason; self.suffix = suffix; self.rejection = rejection; self.typo = typo
+        }
+        public func apply(to plan: inout LayoutCorrection, now: TimeInterval) -> LayoutCandidate.ConversionReason? {
+            if let typo {
+                guard now < plan.deadline else { return nil }
+                plan.fixTypo(with: typo, language: .russian)
+                guard plan.typoWord != nil else { return nil }
+            }
+            plan.preserveWordSuffix(suffix)
+            return reason
+        }
+    }
+    public static func conversion(_ strokes: [LayoutStroke], current: LayoutLanguage, table: LayoutTable, rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, typoFix: Bool = false, lexicon: LayoutLexicon = LayoutLexicon(url: nil), deadline: TimeInterval = 0, now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, known: (String, LayoutLanguage) -> Bool) -> Result {
+        guard let candidate = candidate(strokes, current: current, table: table, rule: rule) else { return Result() }
+        let decision = candidate.conversion(rule: rule, vocabulary: vocabulary, previousContext: previousContext, lexicon: lexicon, known: known)
         let reason = decision.reason
         guard current == .english, rule == nil, vocabulary?.action(for: candidate.original) == nil,
-              reason == nil || reason == .letters else { return (reason, [], decision.rejection) }
-        let suffix = Array(strokes.reversed().prefix { [",", "."].contains(table.string([$0], in: current)) }.reversed())
-        guard !suffix.isEmpty, suffix.count < strokes.count, !known(candidate.original, current),
-              let prefix = self.candidate(Array(strokes.dropLast(suffix.count)), current: current, table: table) else { return (reason, [], decision.rejection) }
-        let prefixDecision = prefix.conversion(vocabulary: vocabulary, previousContext: previousContext, known: known)
-        guard let prefixReason = prefixDecision.reason, prefixReason != .letters else {
-            return (reason, [], reason == nil ? (prefixDecision.rejection ?? decision.rejection) : nil)
+              reason == nil || reason == .letters || (typoFix && reason == .knownWord) else { return Result(reason, rejection: decision.rejection) }
+        var typoRejection: LayoutLogEvent?
+        if typoFix, !candidate.dictionaryKnown(candidate.original, language: current, known: known) {
+            let typo = LayoutTypoFix.replacement(strokes, current: .russian, table: table, enabled: true,
+                                                 rule: vocabulary?.action(for: candidate.alternate), lexicon: lexicon, deadline: deadline, now: now, known: known)
+            if let fixed = typo.strokes { return Result(.knownWord, typo: fixed) }
+            typoRejection = typo.rejection
         }
-        return (prefixReason, suffix.map { LayoutReplayStroke($0, text: table.string([$0], in: current)) }, nil)
+        guard reason == nil || reason == .letters else { return Result(reason, rejection: decision.rejection) }
+        let suffix = Array(strokes.reversed().prefix { [",", "."].contains(table.string([$0], in: current)) }.reversed())
+        guard !suffix.isEmpty, suffix.count < strokes.count, !candidate.dictionaryKnown(candidate.original, language: current, known: known),
+              let prefix = self.candidate(Array(strokes.dropLast(suffix.count)), current: current, table: table) else { return Result(reason, rejection: typoRejection ?? decision.rejection) }
+        let prefixDecision = prefix.conversion(vocabulary: vocabulary, previousContext: previousContext, lexicon: lexicon, known: known)
+        guard let prefixReason = prefixDecision.reason, prefixReason != .letters else {
+            return Result(reason, rejection: reason == nil ? (typoRejection ?? prefixDecision.rejection ?? decision.rejection) : nil)
+        }
+        return Result(prefixReason, suffix: suffix.map { LayoutReplayStroke($0, text: table.string([$0], in: current)) })
     }
     public static func wordStrokes(_ strokes: [LayoutStroke], table: LayoutTable) -> [LayoutStroke] {
         Array(strokes.filter { !$0.keepsQuote }.drop(while: { table.isBoundary($0) }))
@@ -281,7 +307,7 @@ public enum LayoutDecision {
                   eligible(alternate, strokes: word, language: current.other, table: table, allowMixedCase: rule != nil),
                   alternate.unicodeScalars.allSatisfy({ CharacterSet.letters.contains($0) || (48...57).contains($0.value) }) else { return nil }
         }
-        return LayoutCandidate(original: original.lowercased(), alternate: alternate.lowercased(), language: current)
+        return LayoutCandidate(original: original.lowercased(), alternate: alternate.lowercased(), language: current, titleCase: LayoutCandidate.isTitleCase(original))
     }
     private static func eligible(_ word: String, strokes: [LayoutStroke], language: LayoutLanguage, table: LayoutTable, allowMixedCase: Bool = false) -> Bool {
         if word.count == 1 { return word.unicodeScalars.allSatisfy { CharacterSet.letters.contains($0) } }
@@ -370,14 +396,16 @@ public struct LayoutReplacement {
     public let replacementText: String?
     public let renderedWord: [LayoutReplayStroke]?
     public let undoesTypo: Bool
-    public var retypingLanguage: LayoutLanguage? { undoesTypo ? nil : target }
+    public let typoChangesLayout: Bool
+    public var retypingLanguage: LayoutLanguage? { undoesTypo && !typoChangesLayout ? nil : target }
     let translatesQuotes: Bool
-    public init(word: [LayoutStroke], target: LayoutLanguage, trailingSpace: Bool, tail: [LayoutReplayStroke] = [], translatesQuotes: Bool = false, replacementText: String? = nil, renderedWord: [LayoutReplayStroke]? = nil, undoesTypo: Bool = false) {
+    public init(word: [LayoutStroke], target: LayoutLanguage, trailingSpace: Bool, tail: [LayoutReplayStroke] = [], translatesQuotes: Bool = false, replacementText: String? = nil, renderedWord: [LayoutReplayStroke]? = nil, undoesTypo: Bool = false, typoChangesLayout: Bool = false) {
         self.word = word; self.target = target; self.trailingSpace = trailingSpace; self.tail = tail
         self.translatesQuotes = translatesQuotes
         self.replacementText = replacementText
         self.renderedWord = renderedWord
         self.undoesTypo = undoesTypo
+        self.typoChangesLayout = typoChangesLayout
     }
     @discardableResult public func perform(table: LayoutTable, select: (LayoutLanguage) -> Bool, send: (LayoutStroke) -> Bool, sendText: (LayoutStroke, String) -> Bool = { _, _ in false }) -> Bool {
         if let replacementText {
@@ -385,7 +413,7 @@ public struct LayoutReplacement {
             return send(LayoutStroke(51)) && sendText(word[0], replacementText)
         }
         guard renderedWord == nil || renderedWord?.map(\.stroke) == word else { return false }
-        guard !word.isEmpty, word.count + tail.count <= 512, renderedWord != nil || select(target) else { return false }
+        guard !word.isEmpty, word.count + tail.count <= 512, (renderedWord != nil && !typoChangesLayout) || select(target) else { return false }
         for _ in 0..<(word.count + tail.count + (trailingSpace ? 1 : 0)) { if !send(LayoutStroke(51)) { return false } }
         for item in renderedWord ?? word.map({ LayoutReplayStroke($0, text: table.string([$0], in: target)) }) {
             if !sendText(item.stroke, item.text ?? table.string([item.stroke], in: target)) { return false }

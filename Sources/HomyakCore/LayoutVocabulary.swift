@@ -164,6 +164,16 @@ public final class LayoutVocabulary {
         }
         if changed { save() }
     }
+    @discardableResult public func keepAfterTypoUndo(_ word: String) -> LayoutLearningEvent? {
+        lock.lock(); defer { lock.unlock() }
+        guard Self.valid(word), word.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) else { return nil }
+        let key = Self.key(word)
+        guard storage.rules[key]?.action != .keep else { return nil }
+        storage.rules[key] = LayoutRule(word: word, action: .keep, source: .manual, confirmations: 1, date: now())
+        removeCandidates(for: word)
+        save()
+        return .rule
+    }
     @discardableResult public func signal(_ word: String, action: LayoutRuleAction) -> LayoutLearningEvent? {
         lock.lock(); defer { lock.unlock() }
         prune()

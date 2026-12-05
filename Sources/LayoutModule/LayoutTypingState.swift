@@ -278,6 +278,19 @@ public struct LayoutTypingState {
         word.corrected(strokes, from: language, space: space)
     }
     public mutating func correctionCompleted(_ plan: LayoutCorrection, from language: LayoutLanguage, table: LayoutTable, command: Bool = false) {
+        if let fixed = plan.typoWord, let target = plan.typoLanguage {
+            reset(reason: .correction)
+            if [36, 76, 48].contains(plan.boundary.stroke.code) { return }
+            for stroke in fixed { keyDown(stroke.code, flags: stroke.flags, table: table, language: target) }
+            var replay = LayoutBoundaryReplay()
+            let closing = ([plan.boundary] + plan.tail).map { replay.rendered($0, table: table, target: target) }
+            for item in closing { keyDown(item.stroke.code, flags: item.stroke.flags, table: table, language: target, literal: item.text) }
+            if plan.tail.isEmpty {
+                let rendered = plan.word.map { LayoutReplayStroke($0, text: table.string([$0], in: language)) }
+                typoUndo = LayoutReplacement(word: plan.word, target: language, trailingSpace: false, tail: closing, renderedWord: rendered, undoesTypo: true, typoChangesLayout: true)
+            }
+            return
+        }
         if let fixed = plan.typoWord {
             guard ![36, 76, 48].contains(plan.boundary.stroke.code) else { return }
             let start = strokes.count - plan.word.count - 1
@@ -405,7 +418,7 @@ public struct LayoutTypingState {
         return first == 0 || strokes[first - 1].code == 49 ? first : index
     }
     public func manualReplacement(current: LayoutLanguage, table: LayoutTable, vocabulary: LayoutVocabulary? = nil, known: ((String, LayoutLanguage) -> Bool)? = nil) -> LayoutReplacement? {
-        if let typoUndo, typoUndo.target == current { return typoUndo }
+        if let typoUndo, (typoUndo.typoChangesLayout ? typoUndo.target.other : typoUndo.target) == current { return typoUndo }
         if let mixedUndo, mixedUndo.target == current { return mixedUndo }
         if let manualTailUndo, manualTailUndo.target == current { return manualTailUndo }
         if let undo = word.undo {
