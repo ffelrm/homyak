@@ -111,7 +111,11 @@ import os
     private func loadClipboard() {
         Task { @MainActor [weak self] in
             let result = await Task.detached(priority: .userInitiated) {
-                Result { try ClipStore(path: ClipStore.defaultPath(), cipher: HistoryKeychain.loadOrCreate()) }
+                Result {
+                    let path = try ClipStore.defaultPath()
+                    let keyURL = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("history.key")
+                    return try ClipStore(path: path, cipher: HistoryKeyFile.loadOrCreate(at: keyURL))
+                }
             }.value
             guard let self else { return }
             switch result {

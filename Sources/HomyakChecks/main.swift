@@ -52,6 +52,7 @@ func makeStore() throws -> ClipStore {
 
 MainActor.assumeIsolated {
     let focusedSuites: [String: [(String, @MainActor () throws -> Void)]] = [
+        "--history-key-file-checks": [("history key file", historyKeyFileChecks)],
         "--update-now-checks": [("update now", updateNowChecks), ("update settings", updateSettingsChecks)],
         "--settings-selection-checks": [("settings selection", settingsSelectionChecks), ("settings review", settingsReviewChecks)],
         "--settings-frame-checks": [("settings frames", settingsFrameChecks)],
@@ -117,6 +118,7 @@ MainActor.assumeIsolated {
         catch { print("layout benchmark: \(error)"); exit(1) }
     }
     let tests: [(String, @MainActor () throws -> Void)] = [
+        ("history key file", historyKeyFileChecks),
         ("module toggles", moduleToggleChecks),
         ("Запуск и завершение Brath", brathLauncherChecks),
         ("Программа и выглядывание Brath", brathDirectorChecks),
