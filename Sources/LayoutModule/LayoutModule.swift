@@ -57,6 +57,7 @@ public final class LayoutModule {
     private var expectedSource: LayoutLanguage?
     private var currentPID: pid_t?
     private var auto = true
+    private var typoFix = false
     private var keepQuotes = true
     private var excludedIDs = Set<String>()
     private var recording = false
@@ -177,6 +178,7 @@ public final class LayoutModule {
         lock.lock(); defer { lock.unlock() }
         guard !stopped else { return }
         auto = settings.layoutAutoSwitch
+        typoFix = settings.layoutTypoFix
         keepQuotes = settings.layoutKeepQuotes
         excludedIDs = Set(settings.layoutExcludedBundleIDs)
         retainedQueue.validate(recipient: LayoutFrontmost.shared.activation)
@@ -504,14 +506,15 @@ public final class LayoutModule {
             if !settledWord, command == nil, !excludedIDs.contains(LayoutFrontmost.shared.bundleID ?? ""), let learningInput = completedInput {
                 learning.typed(learningInput.word, language: language, tokenLength: learningInput.tokenLength, separated: learningInput.separated)
             }
-            guard auto else { boundarySkipped(.autoOff); return true }
+            guard auto || typoFix else { boundarySkipped(.autoOff); return true }
             guard !excludedIDs.contains(LayoutFrontmost.shared.bundleID ?? "") else { boundarySkipped(.excluded); return true }
             let commandCandidate = command.map { _ in LayoutCandidate(original: table.string([stroke], in: language), alternate: table.string([stroke], in: language.other), language: language) }
             let typedWord = table.string(LayoutDecision.wordStrokes(word, table: table), in: language)
             let rule = LayoutDecision.rule(for: mixed?.candidate.original ?? commandCandidate?.original ?? typedWord, command: command != nil, vocabulary: settings.layoutVocabulary)
-            guard let candidate = mixed?.candidate ?? commandCandidate ?? LayoutDecision.candidate(word, current: language, table: table, rule: rule) else { boundarySkipped(ineligible); return true }
+            let typoCandidate = mixed == nil && command == nil ? LayoutTypoFix.candidate(word, current: language, table: table, enabled: typoFix, rule: rule) : nil
+            guard let candidate = mixed?.candidate ?? commandCandidate ?? LayoutDecision.candidate(word, current: language, table: table, rule: rule) ?? typoCandidate else { boundarySkipped(ineligible); return true }
             if rule == .keep { return true }
-            guard mixed != nil ? dictionaries[language] != nil : (command != nil || rule == .convert || dictionaries.count == 2) else { boundarySkipped(.noDictionaries); return true }
+            guard (auto && (mixed != nil ? dictionaries[language] != nil : (command != nil || rule == .convert || dictionaries.count == 2))) || (typoCandidate != nil && dictionaries[.russian] != nil) else { boundarySkipped(.noDictionaries); return true }
             if let trigger = event.copy() {
                 let boundary = LayoutReplayStroke(stroke, text: command != nil ? table.string([stroke], in: language.other) : (table.isBoundary(stroke) ? (literal ?? table.string([stroke], in: language)) : nil))
                 let job = PendingCorrection(candidate: candidate, token: generation, pid: LayoutFrontmost.shared.pid, command: command != nil, learningInput: completedInput?.matching(candidate), plan: mixed?.correction(boundary: boundary, now: ProcessInfo.processInfo.systemUptime) ?? state.correction(word: word, boundary: boundary, now: ProcessInfo.processInfo.systemUptime))
@@ -598,7 +601,7 @@ public final class LayoutModule {
                 return known
             }
             decision = (allowed ? .knownWord : nil, [], nil)
-        } else {
+        } else if auto && (dictionaries.count == 2 || rule == .convert || job.command) {
             decision = job.command ? (reason: rule == .keep ? nil : LayoutCandidate.ConversionReason.knownWord, suffix: [LayoutReplayStroke](), rejection: Optional<LayoutLogEvent>.none) : LayoutDecision.conversion(job.plan.word, current: job.candidate.language, table: decisionTable, rule: rule, vocabulary: settings.layoutVocabulary, previousContext: previousContext) { [self] text, language in
                 let known = dictionaryCache.known(text, language: language) {
                     guard let dictionary = dictionaries[language] else { return false }
@@ -607,20 +610,26 @@ public final class LayoutModule {
                 answers[language] = known
                 return known
             }
-        }
+        } else { decision = (nil, [], nil) }
+        let typo = !job.early && !job.command && !job.candidate.mixed ? LayoutTypoFix.replacement(job.plan.word, current: job.candidate.language, table: decisionTable, enabled: typoFix, layoutConverted: decision.reason != nil, rule: rule, deadline: job.plan.deadline) { [self] text, language in
+            dictionaryKnown(text, language: language)
+        } : (strokes: Optional<[LayoutStroke]>.none, rejection: Optional<LayoutLogEvent>.none)
         let reason = decision.reason
         lock.lock(); defer { lock.unlock() }
         if job.early { releaseKeyboardIfNeeded() }
         guard var active = correction, active.id == id else { LayoutDiagnostics.emit(.correctionFailedStale); return }
         if active.early, !decisionDeadline.start(id: id) { tapShutdown.wake(); return }
         if let reason = correctionCancellation() { cancelPending(reason: reason); return }
+        if let fixed = typo.strokes, ProcessInfo.processInfo.systemUptime < active.plan.deadline { active.plan.fixTypo(with: fixed) }
+        let isTypo = active.plan.typoWord != nil
+        let outputLanguage = isTypo ? active.candidate.language : active.candidate.language.other
         active.plan.preserveWordSuffix(decision.suffix)
         if !decision.suffix.isEmpty { active.learningInput = nil }
         correction = active
         let earlyAllowed = !active.early || LayoutEarlySwitch.candidate(state.earlyWord, current: active.candidate.language, table: decisionTable, vocabulary: settings.layoutVocabulary, auto: auto, excluded: excludedIDs.contains(LayoutFrontmost.shared.bundleID ?? ""), secure: IsSecureEventInputEnabled()) != nil
-        if reason == nil || !earlyAllowed {
+        if (reason == nil && !isTypo) || !earlyAllowed {
             if !active.early {
-                if let rejection = decision.rejection { LayoutDiagnostics.emit(rejection) }
+                if let rejection = typo.rejection ?? decision.rejection { LayoutDiagnostics.emit(rejection) }
                 else if answers[active.candidate.language] == true { LayoutDiagnostics.emit(.dictionaryOriginalWord) }
                 else if answers[active.candidate.language.other] == false { LayoutDiagnostics.emit(.dictionaryAlternateUnknown) }
                 else { LayoutDiagnostics.emit(.dictionaryNo) }
@@ -629,14 +638,14 @@ public final class LayoutModule {
             if pending { finishPending() }
             return
         }
-        LayoutDiagnostics.emit(active.candidate.mixed ? .convertMixedPrefix : (active.early ? .earlySwitch : (reason == .pairList ? .convertByPairList : (reason == .letters ? .convertByLetters : .convert))))
+        LayoutDiagnostics.emit(isTypo ? .typoFix : (active.candidate.mixed ? .convertMixedPrefix : (active.early ? .earlySwitch : (reason == .pairList ? .convertByPairList : (reason == .letters ? .convertByLetters : .convert)))))
         if !pending { eventQueue.begin(target: target) }
         let operation = self.operation
         correction?.applying = true
         let failure = replaceCorrection(active)
         let replaced = failure == nil
         guard active.token == generation, operation == self.operation, correction?.id == id else {
-            LayoutDiagnostics.emit((failure ?? replayFailure(token: active.token, pid: active.pid, language: active.candidate.language.other) ?? .stale).correctionEvent)
+            LayoutDiagnostics.emit((failure ?? replayFailure(token: active.token, pid: active.pid, language: outputLanguage) ?? .stale).correctionEvent)
             return
         }
         if let reason = correctionCancellation() { cancelPending(reason: reason); return }
@@ -650,7 +659,7 @@ public final class LayoutModule {
             } else if let table { state.correctionCompleted(active.plan, from: active.candidate.language, table: table, command: active.command) }
             if !active.early {
                 if !active.command, let input = active.learningInput {
-                    learning.automatic(word: input.word, language: active.candidate.language, tokenLength: input.tokenLength, separated: input.separated)
+                    learning.automatic(word: input.word, language: active.candidate.language, tokenLength: input.tokenLength, separated: input.separated, typo: isTypo)
                     if let table {
                         for item in active.plan.tail { learning.continued(by: item.stroke, table: table) }
                     }
@@ -659,7 +668,7 @@ public final class LayoutModule {
         } else { learning.cancel(); state.reset(reason: .correction); diagnostics.reset(.correction) }
         let recipient = eventQueue.target
         if let trigger = takeQueuedTrigger(operation: operation, current: target), recipient == target {
-            if replaced, !IsSecureEventInputEnabled() {
+            if replaced, !isTypo, !IsSecureEventInputEnabled() {
                 var replay = LayoutBoundaryReplay()
                 if let text = active.early ? decisionTable.string([active.plan.boundary.stroke], in: active.candidate.language.other) : replay.rendered(active.plan.boundary, table: decisionTable, target: active.candidate.language.other).text {
                     let characters = Array(text.utf16)
@@ -668,7 +677,7 @@ public final class LayoutModule {
             }
             post(trigger, pid: active.pid)
         }
-        finishPending(retyping: replaced ? active.candidate.language.other : nil, source: active.candidate.sourceLanguage, closing: active.early ? [] : [active.plan.boundary] + active.plan.tail, early: active.early)
+        finishPending(retyping: replaced && !isTypo ? outputLanguage : nil, source: active.candidate.sourceLanguage, closing: active.early ? [] : [active.plan.boundary] + active.plan.tail, early: active.early)
     }
     private func replayFailure(token: Int, pid: Int32?, language: LayoutLanguage) -> LayoutReplayFailure? {
         guard let pid, LayoutFrontmost.authorize(pid) else { return .app }
@@ -699,7 +708,7 @@ public final class LayoutModule {
     private func replaceCorrection(_ job: PendingCorrection) -> LayoutReplayFailure? {
         guard let table else { return .layout }
         var failure: LayoutReplayFailure?
-        let language = job.candidate.language.other
+        let language = job.plan.typoWord == nil ? job.candidate.language.other : job.candidate.language
         let replaced = lock.unlocked { job.plan.perform(table: table, target: language, select: {
             lock.lock(); defer { lock.unlock() }
             failure = replayFailure(token: job.token, pid: job.pid, language: job.candidate.sourceLanguage)
@@ -716,6 +725,12 @@ public final class LayoutModule {
             return sent
         }) }
         return replaced ? nil : (failure ?? .stale)
+    }
+    private func dictionaryKnown(_ text: String, language: LayoutLanguage) -> Bool? {
+        guard let dictionary = dictionaries[language] else { return nil }
+        return dictionaryCache.known(text, language: language) {
+            NSSpellChecker.shared.checkSpelling(of: text, startingAt: 0, language: dictionary, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
+        }
     }
     private func known(_ text: String, language: LayoutLanguage) -> Bool {
         if text.utf8.contains(where: { (48...57).contains($0) }) {
@@ -766,7 +781,8 @@ public final class LayoutModule {
             self.manualApplying = false
             LayoutDiagnostics.emitOutcome(failure?.toggleEvent ?? .toggleApplied, counts: counts, bundleID: bundleID)
             if failure == nil {
-                if let input = learningInput {
+                if replacement.undoesTypo { self.learning.undoTypo() }
+                else if let input = learningInput {
                     self.learning.manual(word: input.word, source: language, target: replacement.target, excluded: excluded, closed: input.closed, tokenLength: input.tokenLength, separated: input.separated) { [weak self] word in
                         self?.known(word.lowercased(), language: language) ?? true
                     }
@@ -774,7 +790,7 @@ public final class LayoutModule {
                 self.state.manualCompleted(replacement, table: table, keepQuotes: keepQuotes)
                 self.diagnostics.reset(.correction)
             } else { self.learning.cancel(); self.state.reset(reason: .correction); self.diagnostics.reset(.correction) }
-            self.finishPending(retyping: failure == nil ? replacement.target : nil, source: language, closing: replacement.tail + (replacement.trailingSpace ? [LayoutReplayStroke(LayoutStroke(49))] : []))
+            self.finishPending(retyping: failure == nil ? replacement.retypingLanguage : nil, source: language, closing: replacement.tail + (replacement.trailingSpace ? [LayoutReplayStroke(LayoutStroke(49))] : []))
         }
     }
     private func changeCase() {

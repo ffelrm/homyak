@@ -769,6 +769,7 @@ public struct SettingsLoginState {
 @MainActor private final class LayoutSettingsView: SettingsForm {
     private let settings: HomyakSettings
     private let automatic = NSButton(checkboxWithTitle: "Включено", target: nil, action: nil)
+    private let typoFix = NSButton(checkboxWithTitle: "Включено", target: nil, action: nil)
     private let keepQuotes = NSButton(checkboxWithTitle: "Не менять кавычки", target: nil, action: nil)
     private let exclusions: ApplicationExclusions
     private let words: LayoutWordsView
@@ -780,6 +781,8 @@ public struct SettingsLoginState {
         super.init(height: 368)
         automatic.state = settings.layoutAutoSwitch ? .on : .off
         automatic.target = self; automatic.action = #selector(toggleAuto)
+        typoFix.state = settings.layoutTypoFix ? .on : .off
+        typoFix.target = self; typoFix.action = #selector(toggleTypoFix)
         keepQuotes.font = .systemFont(ofSize: 13, weight: .regular)
         keepQuotes.state = settings.layoutKeepQuotes ? .on : .off
         keepQuotes.target = self; keepQuotes.action = #selector(toggleQuotes)
@@ -789,13 +792,14 @@ public struct SettingsLoginState {
         switching.alignment = .leading
         switching.spacing = 6
         let recorder = settingsRecorder(settings.layoutCaseHotkey) { settings.layoutCaseHotkey = $0; return settings.layoutCaseHotkey }
-        group("", rows: [("Автопереключение", switching), ("Последнее слово / отмена", settingsKey("⌥")), ("Сменить регистр", recorder)])
+        group("", rows: [("Автопереключение", switching), ("Исправлять опечатки", typoFix), ("Последнее слово / отмена", settingsKey("⌥")), ("Сменить регистр", recorder)])
         wideGroup("Программы-исключения", content: exclusions, note: settingsNote("Исключения отключают автоматику; ручные сочетания работают."))
         wideGroup("Слова-исключения", content: words)
         observer = NotificationCenter.default.addObserver(forName: .homyakSettingsDidChange, object: settings, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.automatic.state = self.settings.layoutAutoSwitch ? .on : .off
+                self.typoFix.state = self.settings.layoutTypoFix ? .on : .off
                 self.keepQuotes.state = self.settings.layoutKeepQuotes ? .on : .off
                 self.exclusions.reload()
                 self.words.reload()
@@ -805,6 +809,7 @@ public struct SettingsLoginState {
     required init?(coder: NSCoder) { fatalError() }
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
     @objc private func toggleAuto() { settings.layoutAutoSwitch = automatic.state == .on }
+    @objc private func toggleTypoFix() { settings.layoutTypoFix = typoFix.state == .on }
     @objc private func toggleQuotes() { settings.layoutKeepQuotes = keepQuotes.state == .on }
 }
 

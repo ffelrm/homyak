@@ -24,6 +24,7 @@ public struct LayoutTypingState {
     struct MixedPrefix { let strokes: [LayoutStroke]; let language: LayoutLanguage; let original: String }
     var mixedPrefix: MixedPrefix?
     private var mixedUndo: LayoutReplacement?
+    private var typoUndo: LayoutReplacement?
     private var literals: [String?] = []
     private struct ContextStroke {
         var stroke: LayoutStroke
@@ -126,6 +127,7 @@ public struct LayoutTypingState {
         caseCycle = nil
         manualTailUndo = nil
         mixedUndo = nil
+        typoUndo = nil
         if earlyClosed && !boundary && ![49, 36, 76, 48].contains(stroke.code) { earlyPrefix = nil; earlyClosed = false }
         lastKeyDown = stroke
         if maySubstitute(stroke) { reset(reason: .substitution); return nil }
@@ -203,6 +205,7 @@ public struct LayoutTypingState {
         caseCycle = nil
         manualTailUndo = nil
         mixedUndo = nil
+        typoUndo = nil
         mixedPrefix = nil
         earlyPrefix = nil
         earlyClosed = false
@@ -238,6 +241,7 @@ public struct LayoutTypingState {
     public mutating func untrackedKeyDown(_ code: UInt16, flags: CGEventFlags, boundary: Bool = false, text: Bool = true) -> Bool {
         mixedPrefix = nil
         mixedUndo = nil
+        typoUndo = nil
         caseCycle = nil
         manualTailUndo = nil
         if !flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskSecondaryFn]).isEmpty || [53, 123, 124, 125, 126, 115, 119, 116, 121, 117].contains(code) {
@@ -274,6 +278,22 @@ public struct LayoutTypingState {
         word.corrected(strokes, from: language, space: space)
     }
     public mutating func correctionCompleted(_ plan: LayoutCorrection, from language: LayoutLanguage, table: LayoutTable, command: Bool = false) {
+        if let fixed = plan.typoWord {
+            guard ![36, 76, 48].contains(plan.boundary.stroke.code) else { return }
+            let start = strokes.count - plan.word.count - 1
+            if start >= 0, Array(strokes[start..<(start + plan.word.count)]) == plan.word {
+                strokes.replaceSubrange(start..<(start + plan.word.count), with: fixed)
+            }
+            let contextStart = contextHistory.count - plan.word.count - 1
+            if contextStart >= 0, contextHistory[contextStart..<(contextStart + plan.word.count)].map(\.stroke) == plan.word {
+                for (offset, stroke) in fixed.enumerated() {
+                    contextHistory[contextStart + offset] = ContextStroke(stroke: stroke, language: language, letter: true, boundary: false, printedText: table.string([stroke], in: language))
+                }
+            }
+            let rendered = plan.word.map { LayoutReplayStroke($0, text: table.string([$0], in: language)) }
+            typoUndo = LayoutReplacement(word: plan.word, target: language, trailingSpace: false, tail: [plan.boundary], renderedWord: rendered, undoesTypo: true)
+            return
+        }
         if let original = plan.mixedOriginal {
             reset(reason: .correction)
             if [36, 76, 48].contains(plan.boundary.stroke.code) { return }
@@ -385,6 +405,7 @@ public struct LayoutTypingState {
         return first == 0 || strokes[first - 1].code == 49 ? first : index
     }
     public func manualReplacement(current: LayoutLanguage, table: LayoutTable, vocabulary: LayoutVocabulary? = nil, known: ((String, LayoutLanguage) -> Bool)? = nil) -> LayoutReplacement? {
+        if let typoUndo, typoUndo.target == current { return typoUndo }
         if let mixedUndo, mixedUndo.target == current { return mixedUndo }
         if let manualTailUndo, manualTailUndo.target == current { return manualTailUndo }
         if let undo = word.undo {

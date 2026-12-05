@@ -13,6 +13,7 @@ public final class LayoutLearning {
         var closed: Bool
         var separated: Bool
         var prefix: String? = nil
+        var typo = false
     }
     private var outcome: Outcome?
     private let vocabulary: LayoutVocabulary
@@ -44,7 +45,7 @@ public final class LayoutLearning {
             self.outcome = outcome
             return false
         }
-        let text = outcome.map { table.string([stroke], in: $0.converted ? $0.language.other : $0.language) } ?? ""
+        let text = outcome.map { table.string([stroke], in: $0.converted && !$0.typo ? $0.language.other : $0.language) } ?? ""
         let punctuation = !text.isEmpty && text.unicodeScalars.allSatisfy { CharacterSet.punctuationCharacters.contains($0) || CharacterSet.symbols.contains($0) }
         if table.isBoundary(stroke) || punctuation || [49, 36, 48].contains(stroke.code) {
             guard var outcome else { return false }
@@ -68,15 +69,20 @@ public final class LayoutLearning {
         self.outcome = outcome
         return false
     }
-    public func automatic(word: String, language: LayoutLanguage, tokenLength: Int? = nil, separated: Bool = true, early: Bool = false) {
+    public func automatic(word: String, language: LayoutLanguage, tokenLength: Int? = nil, separated: Bool = true, early: Bool = false, typo: Bool = false) {
         let length = tokenLength ?? word.count
-        outcome = Self.eligible(word) && length <= 30 ? Outcome(word: word, tokenLength: length, language: language, automatic: true, converted: true, closed: !early, separated: separated, prefix: early ? word : nil) : nil
+        outcome = Self.eligible(word) && length <= 30 ? Outcome(word: word, tokenLength: length, language: language, automatic: true, converted: true, closed: !early, separated: separated, prefix: early ? word : nil, typo: typo) : nil
+    }
+    public func undoTypo() {
+        guard var outcome, outcome.automatic, outcome.typo else { return }
+        outcome.converted = false
+        self.outcome = outcome
     }
     public func manual(word: String, source: LayoutLanguage, target: LayoutLanguage, excluded: Bool = false, closed: Bool = false, tokenLength: Int? = nil, separated: Bool = false, known: @escaping (String) -> Bool) {
         let length = tokenLength ?? word.count
         guard !excluded, length <= 30, LayoutVocabulary.learnable(word) else { cancel(); return }
         if var previous = outcome {
-            let expected = previous.converted ? previous.language.other : previous.language
+            let expected = previous.converted && !previous.typo ? previous.language.other : previous.language
             if expected == source {
                 if !previous.automatic && previous.known == nil { previous.known = known }
                 previous.converted = target != previous.language

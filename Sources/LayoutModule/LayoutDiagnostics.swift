@@ -45,6 +45,8 @@ public enum LayoutLogEvent: String, CaseIterable {
     case convertMixedPrefix = "convert mixed prefix"
     case convertByLetters = "convert by letters"
     case earlySwitch = "early switch"
+    case typoFix = "typo fix"
+    case typoAmbiguous = "skip typo: ambiguous"
     case convertByPairList = "convert by pair list"
     case correctionMainBusy = "correction: released main busy"
     case pairListPreviousEnglish = "skip pair list: previous english"

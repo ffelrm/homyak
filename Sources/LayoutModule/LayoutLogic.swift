@@ -369,12 +369,15 @@ public struct LayoutReplacement {
     public let tail: [LayoutReplayStroke]
     public let replacementText: String?
     public let renderedWord: [LayoutReplayStroke]?
+    public let undoesTypo: Bool
+    public var retypingLanguage: LayoutLanguage? { undoesTypo ? nil : target }
     let translatesQuotes: Bool
-    public init(word: [LayoutStroke], target: LayoutLanguage, trailingSpace: Bool, tail: [LayoutReplayStroke] = [], translatesQuotes: Bool = false, replacementText: String? = nil, renderedWord: [LayoutReplayStroke]? = nil) {
+    public init(word: [LayoutStroke], target: LayoutLanguage, trailingSpace: Bool, tail: [LayoutReplayStroke] = [], translatesQuotes: Bool = false, replacementText: String? = nil, renderedWord: [LayoutReplayStroke]? = nil, undoesTypo: Bool = false) {
         self.word = word; self.target = target; self.trailingSpace = trailingSpace; self.tail = tail
         self.translatesQuotes = translatesQuotes
         self.replacementText = replacementText
         self.renderedWord = renderedWord
+        self.undoesTypo = undoesTypo
     }
     @discardableResult public func perform(table: LayoutTable, select: (LayoutLanguage) -> Bool, send: (LayoutStroke) -> Bool, sendText: (LayoutStroke, String) -> Bool = { _, _ in false }) -> Bool {
         if let replacementText {

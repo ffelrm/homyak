@@ -118,6 +118,7 @@ public struct LayoutCorrection {
     public let boundary: LayoutReplayStroke
     public let previousContext: LayoutWordContext?
     public let mixedOriginal: String?
+    public private(set) var typoWord: [LayoutStroke]?
     public private(set) var wordSuffix: [LayoutReplayStroke] = []
     public private(set) var tail: [LayoutReplayStroke] = []
     public private(set) var released = false
@@ -127,6 +128,10 @@ public struct LayoutCorrection {
         self.word = word; self.boundary = boundary; self.deadline = now + 0.04
         self.previousContext = previousContext
         self.mixedOriginal = mixedOriginal
+    }
+    public mutating func fixTypo(with strokes: [LayoutStroke]) {
+        guard strokes.count == word.count, !released, !cancelled else { return }
+        typoWord = strokes
     }
     public mutating func preserveWordSuffix(_ suffix: [LayoutReplayStroke]) {
         guard suffix.count < word.count, Array(word.suffix(suffix.count)) == suffix.map(\.stroke) else { return }
@@ -148,9 +153,9 @@ public struct LayoutCorrection {
     }
     public var deletionCount: Int { word.count + (released ? 1 + tail.count : 0) }
     @discardableResult public func perform(table: LayoutTable, target: LayoutLanguage, select: () -> Bool, send: (LayoutReplayStroke) -> Bool) -> Bool {
-        guard !cancelled, !word.isEmpty, mixedOriginal != nil || select() else { return false }
+        guard !cancelled, !word.isEmpty, mixedOriginal != nil || typoWord != nil || select() else { return false }
         for _ in 0..<deletionCount { if !send(LayoutReplayStroke(LayoutStroke(51))) { return false } }
-        for stroke in word.dropLast(wordSuffix.count) {
+        for stroke in (typoWord ?? word).dropLast(wordSuffix.count) {
             if !send(LayoutReplayStroke(stroke, text: table.string([stroke], in: target))) { return false }
         }
         for item in wordSuffix { if !send(item) { return false } }

@@ -71,6 +71,19 @@ MainActor.assumeIsolated {
         print("\(checkCount) проверок, \(failureCount) упало")
         exit(failureCount == 0 ? 0 : 1)
     }
+    if CommandLine.arguments.dropFirst().first == "--layout-typo-checks" {
+        do { try layoutTypoChecks(table: LayoutTable()) }
+        catch { check(false, "Layout typo: \(error)") }
+        print("\(checkCount) проверок, \(failureCount) упало")
+        exit(failureCount == 0 ? 0 : 1)
+    }
+    if CommandLine.arguments.dropFirst().first == "--layout-neighbor-checks" {
+        for (name, body) in [("layout", layoutChecks), ("layout learning", layoutLearningChecks), ("layout keyboard safety", layoutKeyboardSafetyChecks)] {
+            do { try body() } catch { check(false, "\(name): \(error)") }
+        }
+        print("\(checkCount) проверок, \(failureCount) упало")
+        exit(failureCount == 0 ? 0 : 1)
+    }
     if CommandLine.arguments.dropFirst().first == "--layout-case-cycle-checks" {
         do { try layoutCaseCycleChecks(table: LayoutTable()) }
         catch { check(false, "Case cycle: \(error)") }
@@ -142,7 +155,7 @@ MainActor.assumeIsolated {
         ("copyless unknown layout", copyLessUnknownLayoutChecks), ("copyless pin collisions", copyLessPinCollisionChecks),
         ("screenshots", screenshotChecks), ("settings review", settingsReviewChecks), ("settings selection", settingsSelectionChecks),
         ("установленные раскладки", layoutInstalledChecks),
-        ("layout learning", layoutLearningChecks), ("layout", layoutChecks), ("layout selection", layoutSelectionChecks), ("layout queue", layoutQueueChecks), ("layout keyboard safety", layoutKeyboardSafetyChecks),
+        ("layout typo", { try layoutTypoChecks(table: LayoutTable()) }), ("layout learning", layoutLearningChecks), ("layout", layoutChecks), ("layout selection", layoutSelectionChecks), ("layout queue", layoutQueueChecks), ("layout keyboard safety", layoutKeyboardSafetyChecks),
         ("round5 secret representations", round5SecretRepresentations), ("round5 secret duplicate", round5SecretDuplicate),
         ("round4 deletion paths", round4DeletionPaths), ("round4 busy deletion", round4BusyDeletion), ("round4 guards", round4Guards), ("round4 snapshots", round4Snapshots), ("round4 duplicates", round4Duplicates), ("round4 physical deletion", round4PhysicalDeletion),
         ("history panel", historyPanelChecks),

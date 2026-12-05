@@ -38,6 +38,7 @@ public final class HomyakSettings: ObservableObject {
             "maxHistoryMegabytes": 1024,
             "excludedBundleIDs": ["com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop", "org.keepassxc.keepassxc", "com.apple.keychainaccess", "com.apple.Passwords"],
             "layoutAutoSwitch": true,
+            "layoutTypoFix": false,
             "layoutKeepQuotes": true,
             "layoutExcludedBundleIDs": ["com.apple.Terminal", "com.googlecode.iterm2", "com.jetbrains.PhpStorm", "com.microsoft.VSCode", "com.jetbrains.intellij.ce"],
             "recordingPaused": false,
@@ -140,6 +141,10 @@ public final class HomyakSettings: ObservableObject {
     public var layoutAutoSwitch: Bool {
         get { defaults.bool(forKey: "layoutAutoSwitch") }
         set { set(newValue, key: "layoutAutoSwitch") }
+    }
+    public var layoutTypoFix: Bool {
+        get { defaults.bool(forKey: "layoutTypoFix") }
+        set { set(newValue, key: "layoutTypoFix") }
     }
     public var layoutKeepQuotes: Bool {
         get { defaults.bool(forKey: "layoutKeepQuotes") }
