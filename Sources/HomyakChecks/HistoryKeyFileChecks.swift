@@ -13,9 +13,15 @@ func historyKeyFileChecks() throws {
     let plaintext = Data("history-key-check".utf8)
     let encrypted = try HistoryCipher(key: key).encrypt(plaintext)
     var keychainReads = 0
+    var keychainAdds = 0
     func unexpectedKeychain() throws -> Data {
         keychainReads += 1
         throw CheckFailure()
+    }
+    func unexpectedKeychainAdd(_ key: Data) -> OSStatus {
+        keychainAdds += 1
+        check(false, "existing key must not be added to keychain")
+        return errSecNotAvailable
     }
     func path(_ name: String) -> URL { root.appendingPathComponent(name).appendingPathComponent("history.key") }
     func install(_ data: Data, at url: URL, mode: mode_t = 0o600) throws {
@@ -36,14 +42,14 @@ func historyKeyFileChecks() throws {
 
     let existing = path("existing")
     try install(key, at: existing)
-    let loaded = try HistoryKeyFile.loadOrCreate(at: existing, readKeychain: unexpectedKeychain)
+    let loaded = try HistoryKeyFile.loadOrCreate(at: existing, readKeychain: unexpectedKeychain, addKeychain: unexpectedKeychainAdd)
     expectEqual(try loaded.decrypt(encrypted), plaintext)
     expectEqual(try Data(contentsOf: existing), key)
     expectEqual(try permissions(existing), 0o600)
 
     let wide = path("wide")
     try install(key, at: wide, mode: 0o644)
-    let tightened = try HistoryKeyFile.loadOrCreate(at: wide, readKeychain: unexpectedKeychain)
+    let tightened = try HistoryKeyFile.loadOrCreate(at: wide, readKeychain: unexpectedKeychain, addKeychain: unexpectedKeychainAdd)
     expectEqual(try tightened.decrypt(encrypted), plaintext)
     expectEqual(try permissions(wide), 0o600)
 
@@ -51,7 +57,7 @@ func historyKeyFileChecks() throws {
         let url = path("invalid-\(size)")
         let bytes = Data(repeating: 5, count: size)
         try install(bytes, at: url)
-        invalid { _ = try HistoryKeyFile.loadOrCreate(at: url, readKeychain: unexpectedKeychain) }
+        invalid { _ = try HistoryKeyFile.loadOrCreate(at: url, readKeychain: unexpectedKeychain, addKeychain: unexpectedKeychainAdd) }
         expectEqual(try Data(contentsOf: url), bytes)
         expectEqual(try permissions(url), 0o600)
     }
@@ -59,21 +65,21 @@ func historyKeyFileChecks() throws {
     let symbolic = path("symbolic")
     try manager.createDirectory(at: symbolic.deletingLastPathComponent(), withIntermediateDirectories: true)
     try manager.createSymbolicLink(at: symbolic, withDestinationURL: existing)
-    invalid { _ = try HistoryKeyFile.loadOrCreate(at: symbolic, readKeychain: unexpectedKeychain) }
+    invalid { _ = try HistoryKeyFile.loadOrCreate(at: symbolic, readKeychain: unexpectedKeychain, addKeychain: unexpectedKeychainAdd) }
     expectEqual(try manager.destinationOfSymbolicLink(atPath: symbolic.path), existing.path)
     expectEqual(try Data(contentsOf: existing), key)
     let dangling = path("dangling")
     try manager.createDirectory(at: dangling.deletingLastPathComponent(), withIntermediateDirectories: true)
     try manager.createSymbolicLink(at: dangling, withDestinationURL: root.appendingPathComponent("absent"))
-    invalid { _ = try HistoryKeyFile.loadOrCreate(at: dangling, readKeychain: unexpectedKeychain) }
+    invalid { _ = try HistoryKeyFile.loadOrCreate(at: dangling, readKeychain: unexpectedKeychain, addKeychain: unexpectedKeychainAdd) }
 
     let directory = path("directory")
     try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-    invalid { _ = try HistoryKeyFile.loadOrCreate(at: directory, readKeychain: unexpectedKeychain) }
+    invalid { _ = try HistoryKeyFile.loadOrCreate(at: directory, readKeychain: unexpectedKeychain, addKeychain: unexpectedKeychainAdd) }
     let fifo = path("fifo")
     try manager.createDirectory(at: fifo.deletingLastPathComponent(), withIntermediateDirectories: true)
     check(mkfifo(fifo.path, 0o600) == 0)
-    invalid { _ = try HistoryKeyFile.loadOrCreate(at: fifo, readKeychain: unexpectedKeychain) }
+    invalid { _ = try HistoryKeyFile.loadOrCreate(at: fifo, readKeychain: unexpectedKeychain, addKeychain: unexpectedKeychainAdd) }
     let socketURL = URL(fileURLWithPath: "/private/tmp/hk-\(UUID().uuidString)")
     let socketDescriptor = socket(AF_UNIX, SOCK_STREAM, 0)
     guard socketDescriptor >= 0 else { throw CheckFailure() }
@@ -91,12 +97,12 @@ func historyKeyFileChecks() throws {
         }
     }
     check(bound == 0)
-    invalid { _ = try HistoryKeyFile.loadOrCreate(at: socketURL, readKeychain: unexpectedKeychain) }
+    invalid { _ = try HistoryKeyFile.loadOrCreate(at: socketURL, readKeychain: unexpectedKeychain, addKeychain: unexpectedKeychainAdd) }
     expectEqual(keychainReads, 0)
 
     let migrated = path("migration")
     var migrationReads = 0
-    let migratedCipher = try HistoryKeyFile.loadOrCreate(at: migrated, readKeychain: { migrationReads += 1; return key })
+    let migratedCipher = try HistoryKeyFile.loadOrCreate(at: migrated, readKeychain: { migrationReads += 1; return key }, addKeychain: unexpectedKeychainAdd)
     expectEqual(migrationReads, 1)
     expectEqual(try migratedCipher.decrypt(encrypted), plaintext)
     expectEqual(try Data(contentsOf: migrated), key)
@@ -112,25 +118,104 @@ func historyKeyFileChecks() throws {
     let backupMarker = try PropertyListSerialization.propertyList(from: backupData, format: nil) as? String
     expectEqual(backupMarker, "com.apple.backupd")
     expectEqual(try manager.contentsOfDirectory(atPath: migrated.deletingLastPathComponent().path), ["history.key"])
-    let repeated = try HistoryKeyFile.loadOrCreate(at: migrated, readKeychain: unexpectedKeychain)
+    let repeated = try HistoryKeyFile.loadOrCreate(at: migrated, readKeychain: unexpectedKeychain, addKeychain: unexpectedKeychainAdd)
     expectEqual(try repeated.decrypt(encrypted), plaintext)
     expectEqual(keychainReads, 0)
 
     let fresh = path("missing-keychain-item")
     var missingReads = 0
+    var newAdds = 0
+    var savedKey: Data?
     let created = try HistoryKeyFile.loadOrCreate(at: fresh, readKeychain: {
         missingReads += 1
         throw HistoryKeyError.unavailable(errSecItemNotFound)
+    }, addKeychain: { data in
+        newAdds += 1
+        check(!manager.fileExists(atPath: fresh.path), "keychain copy precedes key file publication")
+        savedKey = data
+        return errSecSuccess
     })
     let createdBytes = try Data(contentsOf: fresh)
     expectEqual(createdBytes.count, 32)
     expectEqual(missingReads, 1)
+    expectEqual(newAdds, 1)
+    expectEqual(savedKey, createdBytes)
     expectEqual(try permissions(fresh), 0o600)
     let freshEncrypted = try created.encrypt(plaintext)
     expectEqual(try HistoryCipher(key: createdBytes).decrypt(freshEncrypted), plaintext)
-    let createdAgain = try HistoryKeyFile.loadOrCreate(at: fresh, readKeychain: unexpectedKeychain)
+    let createdAgain = try HistoryKeyFile.loadOrCreate(at: fresh, readKeychain: unexpectedKeychain, addKeychain: unexpectedKeychainAdd)
     expectEqual(try createdAgain.decrypt(freshEncrypted), plaintext)
     expectEqual(keychainReads, 0)
+
+    try manager.removeItem(at: fresh)
+    var recoveryReads = 0
+    let recovered = try HistoryKeyFile.loadOrCreate(at: fresh, readKeychain: {
+        recoveryReads += 1
+        return try require(savedKey)
+    }, addKeychain: unexpectedKeychainAdd)
+    expectEqual(recoveryReads, 1)
+    expectEqual(try Data(contentsOf: fresh), createdBytes)
+    expectEqual(try permissions(fresh), 0o600)
+    expectEqual(try recovered.decrypt(freshEncrypted), plaintext)
+
+    let duplicate = path("duplicate-keychain-item")
+    var duplicateReads = 0
+    var duplicateAdds = 0
+    let duplicateCipher = try HistoryKeyFile.loadOrCreate(at: duplicate, readKeychain: {
+        duplicateReads += 1
+        if duplicateReads == 1 { throw HistoryKeyError.unavailable(errSecItemNotFound) }
+        return otherKey
+    }, addKeychain: { data in
+        duplicateAdds += 1
+        expectEqual(data.count, 32)
+        check(!manager.fileExists(atPath: duplicate.path))
+        return errSecDuplicateItem
+    })
+    expectEqual(duplicateReads, 2)
+    expectEqual(duplicateAdds, 1)
+    expectEqual(try Data(contentsOf: duplicate), otherKey)
+    expectEqual(try permissions(duplicate), 0o600)
+    let duplicateEncrypted = try HistoryCipher(key: otherKey).encrypt(plaintext)
+    expectEqual(try duplicateCipher.decrypt(duplicateEncrypted), plaintext)
+
+    for status in [errSecAuthFailed, errSecUserCanceled, errSecNotAvailable] {
+        let fallback = path("add-failed-\(status)")
+        var fallbackReads = 0
+        var attemptedKey: Data?
+        let fallbackCipher = try HistoryKeyFile.loadOrCreate(at: fallback, readKeychain: {
+            fallbackReads += 1
+            throw HistoryKeyError.unavailable(errSecItemNotFound)
+        }, addKeychain: { data in attemptedKey = data; return status })
+        let fallbackBytes = try Data(contentsOf: fallback)
+        expectEqual(fallbackReads, 1)
+        expectEqual(fallbackBytes.count, 32)
+        expectEqual(attemptedKey, fallbackBytes)
+        expectEqual(try permissions(fallback), 0o600)
+        expectEqual(try fallbackCipher.decrypt(HistoryCipher(key: fallbackBytes).encrypt(plaintext)), plaintext)
+        let fallbackAgain = try HistoryKeyFile.loadOrCreate(at: fallback, readKeychain: unexpectedKeychain, addKeychain: unexpectedKeychainAdd)
+        expectEqual(try fallbackAgain.decrypt(HistoryCipher(key: fallbackBytes).encrypt(plaintext)), plaintext)
+    }
+
+    for malformedDuplicate in [false, true] {
+        let unresolved = path("duplicate-unresolved-\(malformedDuplicate)")
+        var unresolvedReads = 0
+        let load = {
+            try HistoryKeyFile.loadOrCreate(at: unresolved, readKeychain: {
+                unresolvedReads += 1
+                if unresolvedReads == 1 { throw HistoryKeyError.unavailable(errSecItemNotFound) }
+                if malformedDuplicate { return Data([1]) }
+                throw HistoryKeyError.unavailable(errSecUserCanceled)
+            }, addKeychain: { _ in errSecDuplicateItem })
+        }
+        if malformedDuplicate { invalid { _ = try load() } }
+        else {
+            do { _ = try load(); check(false, "duplicate read failure must propagate") }
+            catch HistoryKeyError.unavailable(let status) { expectEqual(status, errSecUserCanceled) }
+            catch { check(false, "duplicate read failure must preserve status") }
+        }
+        expectEqual(unresolvedReads, 2)
+        check(!manager.fileExists(atPath: unresolved.path))
+    }
 
     for status in [errSecAuthFailed, errSecUserCanceled, errSecInteractionNotAllowed] {
         let denied = path("denied-\(status)")
@@ -140,7 +225,7 @@ func historyKeyFileChecks() throws {
                 _ = try HistoryKeyFile.loadOrCreate(at: denied, readKeychain: {
                     attempts += 1
                     throw HistoryKeyError.unavailable(status)
-                })
+                }, addKeychain: unexpectedKeychainAdd)
                 check(false, "denied keychain must fail")
             } catch HistoryKeyError.unavailable(let actual) { expectEqual(actual, status) }
             catch { check(false, "keychain status must be preserved") }
@@ -150,14 +235,14 @@ func historyKeyFileChecks() throws {
     }
 
     let malformed = path("malformed-keychain")
-    invalid { _ = try HistoryKeyFile.loadOrCreate(at: malformed, readKeychain: { Data([1]) }) }
+    invalid { _ = try HistoryKeyFile.loadOrCreate(at: malformed, readKeychain: { Data([1]) }, addKeychain: unexpectedKeychainAdd) }
     check(!manager.fileExists(atPath: malformed.path))
 
     for winnerIsValid in [true, false] {
         let racing = path("race-\(winnerIsValid)")
         let winner = winnerIsValid ? otherKey : Data([4])
         let load = {
-            try HistoryKeyFile.loadOrCreate(at: racing, readKeychain: { key }, beforeInstall: {
+            try HistoryKeyFile.loadOrCreate(at: racing, readKeychain: { key }, addKeychain: unexpectedKeychainAdd, beforeInstall: {
                 let names = try manager.contentsOfDirectory(atPath: racing.deletingLastPathComponent().path)
                 expectEqual(names.count, 1)
                 let temporary = racing.deletingLastPathComponent().appendingPathComponent(try require(names.first))
@@ -177,9 +262,11 @@ func historyKeyFileChecks() throws {
 
     let interrupted = path("interrupted")
     do {
-        _ = try HistoryKeyFile.loadOrCreate(at: interrupted, readKeychain: { key }, beforeInstall: { throw CheckFailure() })
+        _ = try HistoryKeyFile.loadOrCreate(at: interrupted, readKeychain: { key }, addKeychain: unexpectedKeychainAdd, beforeInstall: { throw CheckFailure() })
         check(false, "interrupted publication must fail")
     } catch is CheckFailure { check(true) }
     check(!manager.fileExists(atPath: interrupted.path))
     check(try manager.contentsOfDirectory(atPath: interrupted.deletingLastPathComponent().path).isEmpty)
+    expectEqual(keychainReads, 0)
+    expectEqual(keychainAdds, 0)
 }

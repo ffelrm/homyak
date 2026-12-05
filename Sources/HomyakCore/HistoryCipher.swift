@@ -34,10 +34,10 @@ public enum HistoryKeyError: Error {
 
 public enum HistoryKeyFile {
     public static func loadOrCreate(at url: URL) throws -> HistoryCipher {
-        try loadOrCreate(at: url, readKeychain: readLegacyKey)
+        try loadOrCreate(at: url, readKeychain: readLegacyKey, addKeychain: addLegacyKey)
     }
 
-    public static func loadOrCreate(at url: URL, readKeychain: () throws -> Data, beforeInstall: () throws -> Void = {}) throws -> HistoryCipher {
+    public static func loadOrCreate(at url: URL, readKeychain: () throws -> Data, addKeychain: (Data) -> OSStatus, beforeInstall: () throws -> Void = {}) throws -> HistoryCipher {
         if let key = try readFile(at: url) {
             excludeFromBackup(url)
             return try HistoryCipher(key: key)
@@ -46,7 +46,16 @@ public enum HistoryKeyFile {
         let key: Data
         do { key = try readKeychain() }
         catch HistoryKeyError.unavailable(let status) where status == errSecItemNotFound {
-            key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+            let generated = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+            switch addKeychain(generated) {
+            case errSecSuccess:
+                key = generated
+            case errSecDuplicateItem:
+                key = try readKeychain()
+            default:
+                Logger(subsystem: "local.pult", category: "history-key").error("history.key: could not add key to keychain")
+                key = generated
+            }
         }
         guard key.count == 32 else { throw HistoryKeyError.invalidKey }
         do { try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true) }
@@ -64,6 +73,11 @@ public enum HistoryKeyFile {
         guard status == errSecSuccess else { throw HistoryKeyError.unavailable(status) }
         guard let key = result as? Data else { throw HistoryKeyError.invalidKey }
         return key
+    }
+
+    private static func addLegacyKey(_ key: Data) -> OSStatus {
+        let insert: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "local.pult", kSecAttrAccount: "history-key", kSecAttrLabel: "Хомяк", kSecValueData: key, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        return SecItemAdd(insert as CFDictionary, nil)
     }
 
     private static func readFile(at url: URL) throws -> Data? {
