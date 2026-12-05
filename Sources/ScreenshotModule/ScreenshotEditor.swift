@@ -1,6 +1,6 @@
 import AppKit
 import os
-import PultCore
+import HomyakCore
 
 private let shotEditorLog = Logger(subsystem: "local.pult", category: "screenshot")
 
@@ -154,7 +154,7 @@ private extension ShotHandle {
         NSGraphicsContext.saveGraphicsState()
         let dim = NSBezierPath(rect: bounds)
         if !r.isEmpty { dim.appendRect(r); dim.windingRule = .evenOdd }
-        if savedMessage == nil { NSColor.black.withAlphaComponent(PultSettings.boundedScreenshotDimLevel(dimLevel)).setFill(); dim.fill() }
+        if savedMessage == nil { NSColor.black.withAlphaComponent(HomyakSettings.boundedScreenshotDimLevel(dimLevel)).setFill(); dim.fill() }
         if !r.isEmpty {
             NSBezierPath(rect: r).addClip()
             if renderedBase == nil {

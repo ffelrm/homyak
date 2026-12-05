@@ -1,6 +1,6 @@
 import Foundation
 import CoreGraphics
-import PultCore
+import HomyakCore
 
 public struct LayoutCandidate {
     public enum ConversionReason { case knownWord, letters, pairList }

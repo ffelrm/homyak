@@ -1,5 +1,5 @@
 import AppKit
-import PultCore
+import HomyakCore
 import os
 
 enum HistorySelection: Sendable { case clip(ClipRecord), snippet(Snippet) }
@@ -13,7 +13,7 @@ private struct PasteRequest: Sendable {
 
 @MainActor public final class ClipboardModule {
     public let model: HistoryModel
-    private let settings: PultSettings
+    private let settings: HomyakSettings
     private let allowsGlobalHotkeys: Bool
     private let hotkeys: HotkeyCenter
     private let deferHotkeys: (@escaping () -> Void) -> Void
@@ -36,7 +36,7 @@ private struct PasteRequest: Sendable {
     private var settingsObserver: NSObjectProtocol?
     private let logger = Logger(subsystem: "local.pult", category: "clipboard")
 
-    public init(settings: PultSettings = .shared, store: ClipStore, workQueue: DispatchQueue = DispatchQueue(label: "local.pult.clipboard.work", qos: .userInitiated), allowsGlobalHotkeys: Bool = true, observesPasteboard: Bool = true, hotkeys: HotkeyCenter = .shared, deferHotkeys: @escaping (@escaping () -> Void) -> Void = { body in DispatchQueue.main.async { body() } }) {
+    public init(settings: HomyakSettings = .shared, store: ClipStore, workQueue: DispatchQueue = DispatchQueue(label: "local.pult.clipboard.work", qos: .userInitiated), allowsGlobalHotkeys: Bool = true, observesPasteboard: Bool = true, hotkeys: HotkeyCenter = .shared, deferHotkeys: @escaping (@escaping () -> Void) -> Void = { body in DispatchQueue.main.async { body() } }) {
         self.hotkeys = hotkeys; self.deferHotkeys = deferHotkeys
         self.allowsGlobalHotkeys = allowsGlobalHotkeys
         self.settings = settings
@@ -68,13 +68,13 @@ private struct PasteRequest: Sendable {
             }
         }
         model.reloadSnippets(completion: onReady)
-        recordingObserver = NotificationCenter.default.addObserver(forName: .pultHotkeyRecordingChanged, object: nil, queue: .main) { [weak self] notification in
+        recordingObserver = NotificationCenter.default.addObserver(forName: .homyakHotkeyRecordingChanged, object: nil, queue: .main) { [weak self] notification in
             let recording = notification.userInfo?["recording"] as? Bool ?? false
             MainActor.assumeIsolated { self?.recordingHotkey = recording; self?.registerSnippetHotkeys() }
         }
         watcher?.start()
         prune()
-        settingsObserver = NotificationCenter.default.addObserver(forName: .pultSettingsDidChange, object: settings, queue: .main) { [weak self] notification in
+        settingsObserver = NotificationCenter.default.addObserver(forName: .homyakSettingsDidChange, object: settings, queue: .main) { [weak self] notification in
             let key = notification.userInfo?["key"] as? String
             if ["clipboardHotkey", "screenshotHotkey", "layoutCaseHotkey", "videoHotkey"].contains(key) {
                 MainActor.assumeIsolated { self?.deferHotkeys { [weak self] in self?.registerSnippetHotkeys() } }
@@ -329,7 +329,7 @@ private struct PasteRequest: Sendable {
             }
         }
         onSnippetHotkeysChange?()
-        NotificationCenter.default.post(name: .pultSnippetsDidChange, object: self)
+        NotificationCenter.default.post(name: .homyakSnippetsDidChange, object: self)
     }
 
     private func pasteSnippet(_ snippet: Snippet, expectedPID: Int32?) {
@@ -340,4 +340,4 @@ private struct PasteRequest: Sendable {
 
 }
 
-public extension Notification.Name { static let pultSnippetsDidChange = Notification.Name("local.pult.snippetsChanged") }
+public extension Notification.Name { static let homyakSnippetsDidChange = Notification.Name("local.pult.snippetsChanged") }

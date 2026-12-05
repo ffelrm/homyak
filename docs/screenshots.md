@@ -25,8 +25,8 @@
 Из корня дерева после сборки:
 
 ```sh
-.build/release/Pult --render-screenshot-frames /tmp/pult-shot8/light --appearance light
-.build/release/Pult --render-screenshot-frames /tmp/pult-shot8/dark --appearance dark
+.build/release/Homyak --render-screenshot-frames /tmp/homyak-shot8/light --appearance light
+.build/release/Homyak --render-screenshot-frames /tmp/homyak-shot8/dark --appearance dark
 ```
 
 Режим не вызывает ScreenCaptureKit, не выдаёт запрос разрешения и не открывает окна на экране. На синтетическом фоне письма создаются семь кадров 3456×2234 px (`s1-selecting`…`s5-saved`, `s6-copy-error`, `s7-file-copy-error`), отдельный кадр панели `s8-toolbar.png` 1268×192 px с выбранным размытием и шестерёнкой и `result.png` — итоговая вырезка в масштабе 2×. Буфер и папка `~/Screenshots` в этом режиме не меняются.
@@ -37,4 +37,4 @@
 
 Перед захватом отправляется `local.pult.screenshotWillBegin`, после закрытия редактора, отмены захвата, ошибки захвата или остановки модуля — `local.pult.screenshotDidEnd`. Каждая пара относится ко всему сеансу захвата и редактирования; ошибка копирования не завершает сеанс. Окно истории должно по этим уведомлениям временно отключать скрытие при потере фокуса. Кнопка настроек после успешного закрытия отправляет `local.pult.openSettings`; открытие окна выполняет AppDelegate.
 
-Для общего рендера панелей доступен `ScreenshotFrames.renderToolbar(to:appearance:)`: он пишет тот же `s8-toolbar.png` без захвата экрана. Вызов из `Sources/Pult/FrameRendering.swift` добавляет владелец этого файла.
+Для общего рендера панелей доступен `ScreenshotFrames.renderToolbar(to:appearance:)`: он пишет тот же `s8-toolbar.png` без захвата экрана. Вызов из `Sources/Homyak/FrameRendering.swift` добавляет владелец этого файла.

@@ -17,13 +17,16 @@ state_path = root / "state.json"
 s = json.loads(state_path.read_text())
 s["events"].append(name + " " + " ".join(sys.argv[1:]))
 result = 0
-dest = root / "destination" / "Pult.app"
+dest = root / "destination" / s["install_name"]
 if name == "curl":
+    assert "https://github.com/ffelrm/homyak/releases/latest/download/Homyak.zip" in sys.argv
     Path(sys.argv[sys.argv.index("-o") + 1]).touch()
 elif name == "ditto":
     if "-x" in sys.argv:
-        (Path(sys.argv[-1]) / "Pult.app").mkdir(parents=True)
+        (Path(sys.argv[-1]) / "Homyak.app").mkdir(parents=True)
     else:
+        assert Path(sys.argv[-2]).name == "Homyak.app", sys.argv
+        assert Path(sys.argv[-1]) == dest, sys.argv
         assert not s["loaded"] and not s["main"] and not s["helper"], s
         dest.mkdir(parents=True)
         (dest / "new").touch()
@@ -68,10 +71,10 @@ elif name == "lsof":
     else:
         executable = s["helper_executable"] if pid == "124" else "Contents/MacOS/Pult"
         print("p" + pid)
-        print("n" + str((Path("/Applications/Another/Pult.app") if pid == "223" else dest) / executable))
+        print("n" + str((Path("/Applications/Another/Homyak.app") if pid == "223" else dest) / executable))
         print("n/usr/lib/dyld")
         if s["mode"] == "ambiguous-lsof":
-            print("n/Applications/Another/Pult.app/" + executable)
+            print("n/Applications/Another/Homyak.app/" + executable)
 elif name == "osascript":
     if s["mode"] == "quit-refused":
         result = 1
@@ -82,7 +85,7 @@ elif name == "osascript":
 elif name == "launchctl":
     if sys.argv[1] == "print":
         result = 0 if s["loaded"] else 1
-        program = "/Applications/Another/Pult.app/Contents/MacOS/Pult" if s["mode"] == "foreign-agent" else str(dest / "Contents/MacOS/Pult")
+        program = "/Applications/Another/Homyak.app/Contents/MacOS/Pult" if s["mode"] == "foreign-agent" else str(dest / "Contents/MacOS/Pult")
         if s["relative_agent"]:
             print("\tprogram identifier = " + ("Contents/MacOS/Other" if s["mode"] == "wrong-identifier" else "Contents/MacOS/Pult") + " (mode: 2)")
             print("\tparent bundle identifier = " + ("other.bundle" if s["mode"] == "wrong-bundle" else "local.pult"))
@@ -101,7 +104,7 @@ elif name == "launchctl":
     else:
         raise AssertionError(sys.argv)
 elif name == "open":
-    assert s["copied"]
+    assert s["copied"] and sys.argv[1] == str(dest)
     s["opened"] = True
 elif name == "id":
     print("501")
@@ -116,7 +119,7 @@ CASES = [
     ("success", {}),
     ("ps-check-error", dict(relative_ps=True, helper=False)),
     ("unrelated-relative", dict(extra_processes=[(300, 501, "Contents/MacOS/Other"), (301, 501, "Contents/Helpers/Other.app/Contents/MacOS/Other")])),
-    ("other-user-relative", dict(extra_processes=[(300, 502, "Contents/MacOS/Pult"), (301, 502, "Contents/Helpers/PultUpdater.app/Contents/MacOS/PultUpdater")])),
+    ("other-user-relative", dict(extra_processes=[(300, 502, "Contents/MacOS/Pult"), (301, 502, "Contents/Helpers/HomyakUpdater.app/Contents/MacOS/HomyakUpdater")])),
     ("root-relative", dict(extra_processes=[(300, 0, "Contents/MacOS/Pult")])),
     ("vanished-main", dict(loaded=False, relative_ps=True, helper=False)),
     ("vanished-helper", dict(loaded=False, relative_ps=True, main=False)),
@@ -147,8 +150,12 @@ CASES = [
 ]
 SUCCESS = {"success", "not-running", "quoted-program", "relative-ps", "relative-agent", "relative-both", "foreign-process", "unrelated-relative", "relative-brath", "vanished-main", "vanished-helper", "helper-exits-on-bootout"}
 
-for mode, overrides in CASES:
-    with tempfile.TemporaryDirectory(prefix="pult-install-") as temporary:
+SCENARIOS = [(mode, overrides, name, True) for name in ["Pult.app", "Homyak.app"] for mode, overrides in CASES]
+SCENARIOS += [("not-running", dict(loaded=False, main=False, helper=False), "Homyak.app", False)]
+SCENARIOS += [("relative-ps", dict(relative_ps=True, helper_executable="Contents/Helpers/PultUpdater.app/Contents/MacOS/PultUpdater"), "Pult.app", True)]
+SCENARIOS += [("success", dict(both=True), "Pult.app", True)]
+for mode, overrides, install_name, existing in SCENARIOS:
+    with tempfile.TemporaryDirectory(prefix="homyak-install-") as temporary:
         fixture = Path(temporary)
         binaries = fixture / "bin"
         binaries.mkdir()
@@ -156,14 +163,19 @@ for mode, overrides in CASES:
             path = binaries / name
             path.write_text("#!" + sys.executable + "\n" + MOCK)
             path.chmod(0o755)
-        old = fixture / "destination/Pult.app"
-        old.mkdir(parents=True)
-        (old / "old").touch()
+        old = fixture / "destination" / install_name
+        old.parent.mkdir(parents=True)
+        if existing:
+            old.mkdir()
+            (old / "old").touch()
+        if overrides.get("both"):
+            (old.parent / "Homyak.app").mkdir()
+            (old.parent / "Homyak.app/keep").touch()
         state = fixture / "state.json"
-        initial = dict(mode=mode, events=[], loaded=True, main=True, helper=True, foreign_main=False, relative_ps=False, relative_agent=False, extra_processes=[], helper_executable="Contents/Helpers/PultUpdater.app/Contents/MacOS/PultUpdater", copied=False, opened=False)
+        initial = dict(mode=mode, install_name=install_name, events=[], loaded=True, main=True, helper=True, foreign_main=False, relative_ps=False, relative_agent=False, extra_processes=[], helper_executable="Contents/Helpers/HomyakUpdater.app/Contents/MacOS/HomyakUpdater", copied=False, opened=False)
         initial.update(overrides)
         state.write_text(json.dumps(initial))
-        env = dict(os.environ, PATH=str(binaries) + ":/usr/bin:/bin", INSTALL_FIXTURE=str(fixture), PULT_DEST=str(old.parent), PULT_OPEN="1")
+        env = dict(os.environ, PATH=str(binaries) + ":/usr/bin:/bin", INSTALL_FIXTURE=str(fixture), HOMYAK_DEST=str(old.parent), HOMYAK_OPEN="1")
         run = subprocess.run(["/bin/bash", str(ROOT / "scripts/install.sh")], env=env, capture_output=True, text=True, timeout=60)
         final = json.loads(state.read_text())
         assert "Traceback" not in run.stderr, (mode, run.stderr)
@@ -180,6 +192,8 @@ for mode, overrides in CASES:
                 assert run.stderr.strip(), (mode, run)
             if mode not in {"quit-refused", "bootout-refused", "stuck-helper", "unresolved-helper", "unresolved-brath", "stuck-main"}:
                 assert not any("bootout" in event for event in final["events"]), final
+        if overrides.get("both"):
+            assert (old.parent / "Homyak.app/keep").exists(), final
         if mode == "foreign-process":
             assert not any(event.startswith("osascript") for event in final["events"]), final
         if mode == "ps-check-error":
@@ -212,4 +226,4 @@ for mode, overrides in CASES:
         if mode == "wrong-identifier":
             assert "копию Хомяка для агента" in run.stderr, run.stderr
             assert not any(event.startswith("osascript") or event.startswith("launchctl bootout") for event in final["events"]), final
-print(f"install fixtures: {len(CASES)} passed")
+print(f"install fixtures: {len(SCENARIOS)} passed")

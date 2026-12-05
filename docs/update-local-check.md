@@ -1,6 +1,6 @@
 # Локальная проверка обновления
 
-Этот прогон выполняет владелец вне песочницы инструмента. Закройте установленного Хомяка перед запуском тестовой копии: обе используют идентификатор local.pult. Контейнер и связку ключей не удаляйте. Прогон проверяет загрузку помощника через LaunchServices, отсутствие окон Sparkle и переход между бандлами; PultChecks этого не заменяет.
+Этот прогон выполняет владелец вне песочницы инструмента. Закройте установленного Хомяка перед запуском тестовой копии: обе используют идентификатор local.pult. Контейнер и связку ключей не удаляйте. Прогон проверяет загрузку помощника через LaunchServices, отсутствие окон Sparkle и переход между бандлами; HomyakChecks этого не заменяет.
 
 В корне рабочего дерева подготовьте ключи и обе сборки. Настоящий публичный ключ в Resources не изменяется. Каталог local игнорируется git. При повторении используйте свежий каталог или сохраните прежние одноразовые ключи.
 
@@ -8,26 +8,34 @@
 export PATH="/Library/Developer/CommandLineTools/usr/bin:$PATH"
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/module-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/module-cache"
+if [ -z "${HOMYAK_SIGN_IDENTITY:-}" ]; then
+  if security find-identity -p codesigning | grep -q '"Homyak Local Signing"'; then
+    export HOMYAK_SIGN_IDENTITY="Homyak Local Signing"
+  elif security find-identity -p codesigning | grep -q '"Pult Local Signing"'; then
+    export HOMYAK_SIGN_IDENTITY="Pult Local Signing"
+  else
+    export HOMYAK_SIGN_IDENTITY=-
+  fi
+fi
 mkdir -p local/update-live/www local/update-live/A local/update-live/B
 swift -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -target arm64-apple-macosx15.0 scripts/update-crypto.swift generate-test-key local/update-live/key
-export PULT_SPARKLE_PUBLIC_KEY_FILE="$PWD/local/update-live/key/public-key.txt"
-export PULT_FEED_URL="http://127.0.0.1:8765/appcast.xml"
-export PULT_SIGN_IDENTITY="Pult Local Signing"
-PULT_APP="$PWD/local/update-live/A/Pult.app" PULT_WITH_SEED=0 scripts/build.sh
-PULT_APP="$PWD/local/update-live/B/Pult.app" PULT_WITH_SEED=0 scripts/build.sh
-/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 5' local/update-live/B/Pult.app/Contents/Info.plist
-/usr/libexec/PlistBuddy -c 'Set :CFBundleShortVersionString 0.3.2' local/update-live/B/Pult.app/Contents/Info.plist
-codesign --force --options runtime --entitlements Resources/Pult.entitlements --sign "$PULT_SIGN_IDENTITY" local/update-live/B/Pult.app
-codesign --verify --deep --strict local/update-live/B/Pult.app
-ditto -c -k --norsrc --keepParent local/update-live/B/Pult.app local/update-live/www/Pult.zip
-SIGNATURE="$(.build/artifacts/sparkle/Sparkle/bin/sign_update --ed-key-file local/update-live/key/private-key.txt -p local/update-live/www/Pult.zip)"
-python3 scripts/release_support.py appcast local/update-live/B/Pult.app/Contents/Info.plist local/update-live/www/Pult.zip "$SIGNATURE" docs/releases/0.3.0.md local/update-live/www/appcast.xml
+export HOMYAK_SPARKLE_PUBLIC_KEY_FILE="$PWD/local/update-live/key/public-key.txt"
+export HOMYAK_FEED_URL="http://127.0.0.1:8765/appcast.xml"
+HOMYAK_APP="$PWD/local/update-live/A/Homyak.app" HOMYAK_WITH_SEED=0 scripts/build.sh
+HOMYAK_APP="$PWD/local/update-live/B/Homyak.app" HOMYAK_WITH_SEED=0 scripts/build.sh
+/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 5' local/update-live/B/Homyak.app/Contents/Info.plist
+/usr/libexec/PlistBuddy -c 'Set :CFBundleShortVersionString 0.3.2' local/update-live/B/Homyak.app/Contents/Info.plist
+codesign --force --options runtime --entitlements Resources/Homyak.entitlements --sign "$HOMYAK_SIGN_IDENTITY" local/update-live/B/Homyak.app
+codesign --verify --deep --strict local/update-live/B/Homyak.app
+ditto -c -k --norsrc --keepParent local/update-live/B/Homyak.app local/update-live/www/Homyak.zip
+SIGNATURE="$(.build/artifacts/sparkle/Sparkle/bin/sign_update --ed-key-file local/update-live/key/private-key.txt -p local/update-live/www/Homyak.zip)"
+python3 scripts/release_support.py appcast local/update-live/B/Homyak.app/Contents/Info.plist local/update-live/www/Homyak.zip "$SIGNATURE" docs/releases/0.3.0.md local/update-live/www/appcast.xml
 python3 - <<'PY'
 from pathlib import Path
 import xml.etree.ElementTree as ET
 p = Path('local/update-live/www/appcast.xml')
 tree = ET.parse(p)
-tree.find('./channel/item/enclosure').set('url', 'http://127.0.0.1:8765/Pult.zip')
+tree.find('./channel/item/enclosure').set('url', 'http://127.0.0.1:8765/Homyak.zip')
 tree.write(p, encoding='utf-8', xml_declaration=True)
 Path('local/update-live/good-appcast.xml').write_bytes(p.read_bytes())
 tree.find('./channel/item/enclosure').set('{http://www.andymatuschak.org/xml-namespaces/sparkle}edSignature', 'A' * 86 + '==')
@@ -35,7 +43,7 @@ tree.write(p, encoding='utf-8', xml_declaration=True)
 PY
 ```
 
-Если сертификата Pult Local Signing нет, задайте `PULT_SIGN_IDENTITY=-` до обеих сборок. Настоящий ключ Resources не меняется. Не публикуйте тестовые сборки.
+Команды выбирают Homyak Local Signing, затем прежний Pult Local Signing, а при отсутствии обоих используют ad-hoc подпись. Явно заданный `HOMYAK_SIGN_IDENTITY` сохраняется для обеих сборок и повторной подписи. Настоящий ключ Resources не меняется. Не публикуйте тестовые сборки.
 
 ## Прогон без кликов
 
@@ -50,7 +58,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory local/update-live/www
 Запустите A без активации окон:
 
 ```bash
-open -g "$PWD/local/update-live/A/Pult.app"
+open -g "$PWD/local/update-live/A/Homyak.app"
 ```
 
 После запуска именно A помощник должен остаться жив: в журнале появятся `Waiting for update handshake` и `started`. Запускать помощника вручную на этом шаге нельзя: это скрыло бы сбой запуска из песочницы. Если рукопожатия нет, через 10 секунд ожидаются `Update handshake timed out` и `stopped`.
@@ -58,10 +66,10 @@ open -g "$PWD/local/update-live/A/Pult.app"
 Получите PID именно A для обычного AppleEvent quit. Повторяйте эту команду после каждого запуска A; она отказывает при отсутствии или неоднозначности процесса. UUID помощника больше не передаётся в аргументах: скрипт канала ниже получает его из hello.
 
 ```bash
-PULT_PID="$(python3 - <<'PY'
+HOMYAK_PID="$(python3 - <<'PY'
 from pathlib import Path
 import subprocess
-app = Path('local/update-live/A/Pult.app').resolve()
+app = Path('local/update-live/A/Homyak.app').resolve()
 rows = subprocess.check_output(['/bin/ps', '-axo', 'pid=,command='], text=True).splitlines()
 def matches(binary):
     found = []
@@ -117,8 +125,8 @@ SWIFT
 Сверьте журнал: error должен соответствовать отказу подписи, а не HTTP/сетевой ошибке. Проверяйте версию напрямую с диска:
 
 ```bash
-/usr/bin/log show --last 10m --style compact --predicate 'subsystem == "local.pult.updater" OR subsystem == "org.sparkle-project.Sparkle" OR process == "PultUpdater" OR process == "Autoupdate"'
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' local/update-live/A/Pult.app/Contents/Info.plist
+/usr/bin/log show --last 10m --style compact --predicate 'subsystem == "local.pult.updater" OR subsystem == "org.sparkle-project.Sparkle" OR process == "HomyakUpdater" OR process == "Autoupdate"'
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' local/update-live/A/Homyak.app/Contents/Info.plist
 ```
 
 Восстановите правильную ленту, запросите проверку и дождитесь ready:
@@ -131,7 +139,7 @@ swift -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -target arm64-app
 После ready отправьте обычный quit A по AppleEvent, адресованный PID. Это не команда quit помощнику. Скрипт ограничивает ожидание ответа 20 секундами. Он не вызывает меню и не делает кликов:
 
 ```bash
-swift -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -target arm64-apple-macosx15.0 - "$PULT_PID" <<'SWIFT'
+swift -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -target arm64-apple-macosx15.0 - "$HOMYAK_PID" <<'SWIFT'
 import AppKit
 import Carbon
 import Darwin
@@ -150,9 +158,9 @@ from pathlib import Path
 import plistlib
 import subprocess
 import time
-app = Path('local/update-live/A/Pult.app').resolve()
+app = Path('local/update-live/A/Homyak.app').resolve()
 p = app / 'Contents/Info.plist'
-binaries = [app / 'Contents/MacOS/Pult', app / 'Contents/Helpers/PultUpdater.app/Contents/MacOS/PultUpdater']
+binaries = [app / 'Contents/MacOS/Pult', app / 'Contents/Helpers/HomyakUpdater.app/Contents/MacOS/HomyakUpdater']
 for attempt in range(90):
     rows = subprocess.check_output(['/bin/ps', '-axo', 'command='], text=True).splitlines()
     running = any(row == str(binary) or row.startswith(str(binary) + ' ') for row in rows for binary in binaries)
@@ -166,7 +174,7 @@ for attempt in range(90):
 else:
     raise SystemExit('FAIL: version 5 not installed or A/helper still running')
 PY
-ps -axo pid,ppid,command | /usr/bin/grep '[P]ultUpdater'
+ps -axo pid,ppid,command | /usr/bin/grep -E '[P]ultUpdater|[H]omyakUpdater'
 ```
 
 Для проверки именно обычного quit не оставляйте Хомяка в простое на две минуты перед отправкой AppleEvent. Если A уже автоматически завершилась и перезапустилась до команды, это другой сценарий; восстановите A и повторите. Команда install нужна отдельно для проверки установочного запроса: после ready выполните следующую команду. Если простой меньше 120 секунд или открыто любое окно, Хомяк должен остаться жив. Если условия выполнены, он ждёт HistoryShutdown, устанавливает B и запускается заново:
@@ -186,9 +194,9 @@ chmod a-w local/update-live/A
 Ожидается отказ финальной замены в журнале, версия остаётся 4, запрос пароля не появляется. При обычном quit Хомяк остаётся закрытым; ошибка сохраняется помощником и при следующем запуске передаётся состоянием installationFailed для строки настроек. Для проверки автоматического восстановления вместо AppleEvent отправьте `install installationRequested` после 120 секунд простоя: при отказе замены помощник запускает прежнего Хомяка с `--update-failed` и выходит. Новая копия не должна оставлять двух помощников. Сверьте номер, журнал и процессы, затем обязательно верните права:
 
 ```bash
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' local/update-live/A/Pult.app/Contents/Info.plist
-/usr/bin/log show --last 10m --style compact --predicate 'subsystem == "local.pult.updater" OR subsystem == "org.sparkle-project.Sparkle" OR process == "PultUpdater" OR process == "Autoupdate"'
-ps -axo pid,ppid,command | /usr/bin/grep '[P]ultUpdater'
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' local/update-live/A/Homyak.app/Contents/Info.plist
+/usr/bin/log show --last 10m --style compact --predicate 'subsystem == "local.pult.updater" OR subsystem == "org.sparkle-project.Sparkle" OR process == "HomyakUpdater" OR process == "Autoupdate"'
+ps -axo pid,ppid,command | /usr/bin/grep -E '[P]ultUpdater|[H]omyakUpdater'
 chmod u+w local/update-live/A
 ```
 
@@ -197,7 +205,7 @@ chmod u+w local/update-live/A
 В конце закройте тестовую копию, дождитесь ухода помощника, остановите HTTP-сервер и запустите установленного Хомяка владельца. Тестовые переменные очистите:
 
 ```bash
-unset PULT_FEED_URL PULT_SPARKLE_PUBLIC_KEY_FILE PULT_SIGN_IDENTITY
+unset HOMYAK_FEED_URL HOMYAK_SPARKLE_PUBLIC_KEY_FILE HOMYAK_SIGN_IDENTITY
 ```
 
 ## Установочный выход в простое: обязательный отдельный прогон
@@ -205,10 +213,10 @@ unset PULT_FEED_URL PULT_SPARKLE_PUBLIC_KEY_FILE PULT_SIGN_IDENTITY
 После обычного quit восстановите A, оставьте правильную ленту. Локальная сборка не меняет регистрацию LaunchAgent установленной копии. Запустите A с временным аргументом defaults, без изменения сохранённых настроек:
 
 ```bash
-open -g "$PWD/local/update-live/A/Pult.app" --args -PULTTestAssumeIdle YES
+open -g "$PWD/local/update-live/A/Homyak.app" --args -PULTTestAssumeIdle YES
 swift -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -target arm64-apple-macosx15.0 local/update-live/channel.swift check ready
 /usr/bin/log show --last 5m --style compact --predicate 'subsystem == "local.pult" OR subsystem == "local.pult.updater" OR subsystem == "org.sparkle-project.Sparkle"'
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' local/update-live/A/Pult.app/Contents/Info.plist
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' local/update-live/A/Homyak.app/Contents/Info.plist
 ```
 
 Не отправляйте quit: после ready помощник получает install от самого Хомяка. Ожидаются installationRequested, termination reply не позже 15 секунд, замена на номер 5 и запущенный новый Хомяк. После успешного запуска старый помощник выходит; новый проходит hello/start. Открытые окна всё ещё запрещают установочный выход. При запуске без аргумента снова требуется настоящий простой. В обычной сборке даже сохранённый PULTTestAssumeIdle игнорируется.
@@ -222,11 +230,11 @@ swift -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -target arm64-app
 
 ## Перерегистрация после обновления и установка командой
 
-На обычной установленной сборке с включённым агентом обновите CFBundleVersion либо plist агента и установите подписанную сборку. При первом запуске до появления интерфейса ожидаются штатный выход, короткий процесс Pult --login-maintenance и один Хомяк под launchd. Первая регистрация новой сборки может получить ограничение запуска со старой подписью; после отказа система сбрасывает запись через ThrottleInterval=10 секунд. Если Хомяк не появился за 15 секунд после maintenance с кодом 0, ожидается ровно один Pult --login-refresh. При его коде 0 помощник ждёт ещё до 10 секунд, затем вызывает LaunchServices; при другом коде или сбое запуска — сразу LaunchServices. Коды maintenance 2 (успех без enabled, включая requiresApproval) и 1 (сбой) также сразу открывают Хомяка. Проверьте launchctl print gui/$(id -u)/local.pult.agent: parent bundle identifier = local.pult, parent bundle version соответствует сборке, PID совпадает с единственным рабочим Хомяком. Для BundleProgram вывод не содержит путь к бандлу, поэтому сверка перед kickstart не срабатывает и этот путь помощника использует LaunchServices. Повторный запуск той же ревизии под агентом не должен перезапускать Хомяка. Явно выключенный флажок запрещает регистрацию. При requiresApproval Хомяк делает одну попытку register и показывает указание для настроек macOS, если разрешение всё ещё нужно.
+На обычной установленной сборке с включённым агентом обновите CFBundleVersion либо plist агента и установите подписанную сборку. При первом запуске до появления интерфейса ожидаются штатный выход, короткий процесс Contents/MacOS/Pult --login-maintenance и один Хомяк под launchd. Первая регистрация новой сборки может получить ограничение запуска со старой подписью; после отказа система сбрасывает запись через ThrottleInterval=10 секунд. Если Хомяк не появился за 15 секунд после maintenance с кодом 0, ожидается ровно один Contents/MacOS/Pult --login-refresh. При его коде 0 помощник ждёт ещё до 10 секунд, затем вызывает LaunchServices; при другом коде или сбое запуска — сразу LaunchServices. Коды maintenance 2 (успех без enabled, включая requiresApproval) и 1 (сбой) также сразу открывают Хомяка. Проверьте launchctl print gui/$(id -u)/local.pult.agent: parent bundle identifier = local.pult, parent bundle version соответствует сборке, PID совпадает с единственным рабочим Хомяком. Для BundleProgram вывод не содержит путь к бандлу, поэтому сверка перед kickstart не срабатывает и этот путь помощника использует LaunchServices. Повторный запуск той же ревизии под агентом не должен перезапускать Хомяка. Явно выключенный флажок запрещает регистрацию. При requiresApproval Хомяк делает одну попытку register и показывает указание для настроек macOS, если разрешение всё ещё нужно.
 
 Откройте редактор шаблона с несохранённым текстом или снимок, измените флажок запуска. До закрытия всех окон Хомяк продолжает работать; строка настроек просит закрыть окна. Закройте окна с сохранением по обычному порядку: затем допускается передача агенту. Проверьте и окно, открытое во время подготовки передачи: оно также откладывает выход.
 
-Для проверки установщика используйте штатную команду README при включённом агенте: журнал должен показывать обычный quit и termination reply до замены, старый PID не должен восстанавливаться во время копирования. После установки запускается новый бандл с --login-installed и восстанавливает регистрацию. Если PULT_DEST указывает на другую копию, а агент зарегистрирован для текущей, ожидается отказ до bootout и удаления. Автоматические fixtures без воздействия на работающего Хомяка: python3 scripts/check_install.py.
+Для проверки установщика используйте штатную команду README при включённом агенте: журнал должен показывать обычный quit и termination reply до замены, старый PID не должен восстанавливаться во время копирования. После установки запускается новый бандл с --login-installed и восстанавливает регистрацию. Если HOMYAK_DEST указывает на другую копию, а агент зарегистрирован для текущей, ожидается отказ до bootout и удаления. Автоматические fixtures без воздействия на работающего Хомяка: python3 scripts/check_install.py.
 
 
 ## Восстановление после сбоя регистрации
@@ -235,4 +243,4 @@ swift -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -target arm64-app
 
 Признак loginLaunchAwaitingManagedProcess теперь хранит Date. Значение старше 60 секунд или старый Bool не блокирует bootstrap. Незавершённый loginLaunchPendingChoice включения остаётся после ошибки register и исчезает после успешной регистрации. При явном выключении регистрация не выполняется даже с оставшимся pendingChoice=true.
 
-После обслуживания регистрации проверьте оба исхода: Хомяк появился в первом 15-секундном окне без refresh и LaunchServices; либо понадобился один refresh и второе 10-секундное окно. Если refresh вернул 0, но Хомяк не появился, ожидается ровно один LaunchServices и строка ошибки у ручного экземпляра в 60-секундном окне ожидания агента. Если kickstart принят в пути установки Sparkle, но целевой Хомяк не появился, помощник ждёт до 10 секунд и ровно один раз вызывает LaunchServices. После результата или 10 секунд ожидания ответа LaunchServices помощник выходит. Повторных kickstart и циклов запуска нет. Эти сценарии с подставными службами и часами покрывает PultChecks; реальные службы проверяет прораб вне песочницы.
+После обслуживания регистрации проверьте оба исхода: Хомяк появился в первом 15-секундном окне без refresh и LaunchServices; либо понадобился один refresh и второе 10-секундное окно. Если refresh вернул 0, но Хомяк не появился, ожидается ровно один LaunchServices и строка ошибки у ручного экземпляра в 60-секундном окне ожидания агента. Если kickstart принят в пути установки Sparkle, но целевой Хомяк не появился, помощник ждёт до 10 секунд и ровно один раз вызывает LaunchServices. После результата или 10 секунд ожидания ответа LaunchServices помощник выходит. Повторных kickstart и циклов запуска нет. Эти сценарии с подставными службами и часами покрывает HomyakChecks; реальные службы проверяет прораб вне песочницы.

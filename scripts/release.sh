@@ -13,11 +13,11 @@ python3 "$ROOT/scripts/release_support.py" check-release-environment "$MODE"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 TAG="v$VERSION"
 DIST="$ROOT/build/release"
-APP="$DIST/Pult.app"
-ZIP="$DIST/Pult.zip"
-PROFILE="${PULT_NOTARY_PROFILE:-pult-notary}"
+APP="$DIST/Homyak.app"
+ZIP="$DIST/Homyak.zip"
+PROFILE="${HOMYAK_NOTARY_PROFILE:-homyak-notary}"
 SUPPORT="$ROOT/scripts/release_support.py"
-NOTES="${PULT_RELEASE_NOTES_FILE:-$ROOT/docs/releases/$VERSION.md}"
+NOTES="${HOMYAK_RELEASE_NOTES_FILE:-$ROOT/docs/releases/$VERSION.md}"
 if [ ! -s "$NOTES" ]; then
   echo "нет заметок выпуска: $NOTES" >&2; exit 1
 fi
@@ -31,18 +31,25 @@ if [ "$MODE" != dry ]; then
   fi
 fi
 if [ "$MODE" = apple ]; then
-  IDENTITY="${PULT_RELEASE_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)}"
+  IDENTITY="${HOMYAK_RELEASE_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)}"
   if [ -z "$IDENTITY" ]; then
     echo "в связке ключей нет сертификата «Developer ID Application», см. docs/release.md" >&2; exit 1
   fi
-  export PULT_SIGN_IDENTITY="$IDENTITY" PULT_TIMESTAMP=1
+  export HOMYAK_SIGN_IDENTITY="$IDENTITY" HOMYAK_TIMESTAMP=1
 fi
 if [ "$MODE" = local ]; then
-  IDENTITY="${PULT_SIGN_IDENTITY:-Pult Local Signing}"
+  IDENTITY="${HOMYAK_SIGN_IDENTITY:-}"
+  if [ -z "$IDENTITY" ]; then
+    if security find-identity -p codesigning | grep -q '"Homyak Local Signing"'; then
+      IDENTITY="Homyak Local Signing"
+    else
+      IDENTITY="Pult Local Signing"
+    fi
+  fi
   if ! security find-identity -p codesigning | grep -q "\"$IDENTITY\""; then
     echo "нет сертификата «$IDENTITY»: без постоянной подписи macOS забудет разрешения после обновления" >&2; exit 1
   fi
-  export PULT_SIGN_IDENTITY="$IDENTITY"
+  export HOMYAK_SIGN_IDENTITY="$IDENTITY"
 fi
 
 rm -rf "$DIST"
@@ -52,7 +59,7 @@ if [ "$MODE" != dry ]; then
   python3 "$SUPPORT" latest-version "$DIST/previous.plist"
   python3 "$SUPPORT" check-version "$ROOT/Resources/Info.plist" "$DIST/previous.plist"
 fi
-PULT_APP="$APP" PULT_WITH_SEED=0 "$ROOT/scripts/build.sh"
+HOMYAK_APP="$APP" HOMYAK_WITH_SEED=0 "$ROOT/scripts/build.sh"
 if [ "$MODE" != dry ]; then
   python3 "$SUPPORT" check-release-key "$APP/Contents/Info.plist" "$ROOT/Resources/sparkle-public-ed-key.txt" "$DIST/committed-sparkle-public-ed-key.txt"
 fi
@@ -87,8 +94,8 @@ if [ "$MODE" = apple ]; then
 fi
 
 SIGN_UPDATE="$ROOT/.build/artifacts/sparkle/Sparkle/bin/sign_update"
-if [ -n "${PULT_SPARKLE_KEY_FILE:-}" ]; then
-  SIGNATURE="$("$SIGN_UPDATE" --ed-key-file "$PULT_SPARKLE_KEY_FILE" -p "$ZIP")"
+if [ -n "${HOMYAK_SPARKLE_KEY_FILE:-}" ]; then
+  SIGNATURE="$("$SIGN_UPDATE" --ed-key-file "$HOMYAK_SPARKLE_KEY_FILE" -p "$ZIP")"
 else
   SIGNATURE="$("$SIGN_UPDATE" -p "$ZIP")"
 fi

@@ -1,7 +1,7 @@
 import AppKit
 import AVFoundation
 import CoreMedia
-import PultCore
+import HomyakCore
 import BrathProtocol
 
 public enum VideoIndicator: Equatable, Sendable {
@@ -528,10 +528,10 @@ package struct VideoSessionToast {
 }
 
 @MainActor package final class VideoSystemFiles: VideoSessionFiles {
-    private let settings: PultSettings
+    private let settings: HomyakSettings
     private let access: VideoDirectoryAccess
     private let prepareDirectory: (URL) throws -> Void
-    package init(settings: PultSettings, dependencies: VideoDirectoryDependencies = .system,
+    package init(settings: HomyakSettings, dependencies: VideoDirectoryDependencies = .system,
                  prepare: @escaping (URL) throws -> Void = { url in
                      try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
                      guard FileManager.default.isWritableFile(atPath: url.path) else { throw CocoaError(.fileWriteNoPermission) }

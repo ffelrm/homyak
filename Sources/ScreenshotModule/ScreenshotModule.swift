@@ -1,12 +1,12 @@
 import AppKit
 import ScreenCaptureKit
-import PultCore
+import HomyakCore
 import BrathProtocol
 import os
 
 @MainActor public final class ScreenshotModule {
     private let hotkeys: HotkeyCenter
-    private let settings: PultSettings
+    private let settings: HomyakSettings
     private var stopped = false
     private let permission = ShotPermission()
     private var windows: [ShotWindow] = []
@@ -107,7 +107,7 @@ import os
         if !CGPreflightScreenCaptureAccess() { return "Снимки: разрешите «Запись экрана» в настройках macOS" }
         return captureFailure
     }
-    public init(settings: PultSettings = .shared, hotkeys: HotkeyCenter = .shared) { self.settings = settings; self.hotkeys = hotkeys }
+    public init(settings: HomyakSettings = .shared, hotkeys: HotkeyCenter = .shared) { self.settings = settings; self.hotkeys = hotkeys }
     public func start() {
         guard settings.screenshotsEnabled, settingsObserver == nil else { return }
         stopped = false
@@ -155,7 +155,7 @@ import os
                 if !self.displayIDs.isSubset(of: current) { self.session.suspend(reason: .displayDisconnected) }
             }
         }
-        settingsObserver = NotificationCenter.default.addObserver(forName: .pultSettingsDidChange, object: settings, queue: .main) { [weak self] note in
+        settingsObserver = NotificationCenter.default.addObserver(forName: .homyakSettingsDidChange, object: settings, queue: .main) { [weak self] note in
             let key = note.userInfo?["key"] as? String
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -165,7 +165,7 @@ import os
                 }
             }
         }
-        recordingObserver = NotificationCenter.default.addObserver(forName: .pultHotkeyRecordingChanged, object: nil, queue: .main) { [weak self] note in
+        recordingObserver = NotificationCenter.default.addObserver(forName: .homyakHotkeyRecordingChanged, object: nil, queue: .main) { [weak self] note in
             let value = note.userInfo?["recording"] as? Bool ?? false
             MainActor.assumeIsolated {
                 guard let self else { return }

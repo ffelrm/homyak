@@ -1,10 +1,10 @@
 import Foundation
-import PultCore
+import HomyakCore
 
 package final class VideoHistoryFileAccess {
-    private let settings: PultSettings
+    private let settings: HomyakSettings
     private let dependencies: VideoDirectoryDependencies
-    package init(settings: PultSettings, dependencies: VideoDirectoryDependencies = .system) {
+    package init(settings: HomyakSettings, dependencies: VideoDirectoryDependencies = .system) {
         self.settings = settings; self.dependencies = dependencies
     }
 

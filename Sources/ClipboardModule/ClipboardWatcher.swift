@@ -1,5 +1,5 @@
 @preconcurrency import AppKit
-import PultCore
+import HomyakCore
 import BrathProtocol
 import os
 
@@ -29,7 +29,7 @@ private final class SystemClipboardWatchPasteboard: ClipboardWatchPasteboard {
 }
 
 @MainActor public final class ClipboardWatcher {
-    private let settings: PultSettings
+    private let settings: HomyakSettings
     private let brathEvents: BrathEventSender
     private let model: HistoryModel
     private var timer: Timer?
@@ -57,7 +57,7 @@ private final class SystemClipboardWatchPasteboard: ClipboardWatchPasteboard {
     public private(set) var stopped = false
     public var onFailure: (() -> Void)?
 
-    public init(settings: PultSettings, model: HistoryModel, board: ClipboardWatchPasteboard? = nil, quiet: QuietPasteboard = .shared, historyHook: ClipboardHistoryHook = .shared, shutdown: HistoryShutdown? = nil, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, wallNow: @escaping () -> Double = { Date().timeIntervalSince1970 }, source: @escaping () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }, enqueue: ((@escaping () -> Void) -> Void)? = nil, deliver: @escaping (@escaping () -> Void) -> Void = { body in DispatchQueue.main.async { body() } }, brathEvents: BrathEventSender = .shared) {
+    public init(settings: HomyakSettings, model: HistoryModel, board: ClipboardWatchPasteboard? = nil, quiet: QuietPasteboard = .shared, historyHook: ClipboardHistoryHook = .shared, shutdown: HistoryShutdown? = nil, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, wallNow: @escaping () -> Double = { Date().timeIntervalSince1970 }, source: @escaping () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }, enqueue: ((@escaping () -> Void) -> Void)? = nil, deliver: @escaping (@escaping () -> Void) -> Void = { body in DispatchQueue.main.async { body() } }, brathEvents: BrathEventSender = .shared) {
         self.settings = settings; self.model = model
         self.brathEvents = brathEvents
         let board = board ?? SystemClipboardWatchPasteboard()

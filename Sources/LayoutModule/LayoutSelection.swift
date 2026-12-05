@@ -1,5 +1,5 @@
 import AppKit
-import PultCore
+import HomyakCore
 
 public protocol LayoutPasteboard: AnyObject {
     var count: Int { get }
@@ -34,7 +34,7 @@ public final class SystemLayoutPasteboard: LayoutPasteboard {
 
 public final class LayoutSelection {
     public typealias Reader = (@escaping () -> [[String: Data]]?, @escaping ([[String: Data]]?) -> Void) -> Void
-    private static let readQueue = DispatchQueue(label: "Pult layout clipboard", qos: .userInitiated)
+    private static let readQueue = DispatchQueue(label: "Homyak layout clipboard", qos: .userInitiated)
     private static let readLock = NSLock()
     private static var reading = false
     private let board: LayoutPasteboard

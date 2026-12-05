@@ -29,12 +29,12 @@ def check_files(app):
     app = Path(app)
     if app.is_symlink():
         raise ValueError("Сборка не должна быть символической ссылкой")
-    helper = "Contents/Helpers/PultUpdater.app/Contents"
+    helper = "Contents/Helpers/HomyakUpdater.app/Contents"
     brath = "Contents/Helpers/Brath.app/Contents"
     prefix = helper + "/Frameworks/Sparkle.framework"
     expected = {f"{prefix}/{key}": value for key, value in json.loads((ROOT / "scripts/sparkle-files.json").read_text()).items()}
-    expected.update({key: "directory" for key in ["Contents", "Contents/Library", "Contents/Library/LaunchAgents", "Contents/MacOS", "Contents/Helpers", "Contents/Helpers/PultUpdater.app", helper, helper + "/MacOS", helper + "/Frameworks", helper + "/Resources", helper + "/_CodeSignature", prefix, "Contents/_CodeSignature"]})
-    expected.update({key: "file" for key in ["Contents/Library/LaunchAgents/local.pult.agent.plist", "Contents/MacOS/Pult", "Contents/Info.plist", "Contents/_CodeSignature/CodeResources", helper + "/MacOS/PultUpdater", helper + "/Info.plist", helper + "/_CodeSignature/CodeResources", helper + "/Resources/cancel-appcast.xml"]})
+    expected.update({key: "directory" for key in ["Contents", "Contents/Library", "Contents/Library/LaunchAgents", "Contents/MacOS", "Contents/Helpers", "Contents/Helpers/HomyakUpdater.app", helper, helper + "/MacOS", helper + "/Frameworks", helper + "/Resources", helper + "/_CodeSignature", prefix, "Contents/_CodeSignature"]})
+    expected.update({key: "file" for key in ["Contents/Library/LaunchAgents/local.pult.agent.plist", "Contents/MacOS/Pult", "Contents/Info.plist", "Contents/_CodeSignature/CodeResources", helper + "/MacOS/HomyakUpdater", helper + "/Info.plist", helper + "/_CodeSignature/CodeResources", helper + "/Resources/cancel-appcast.xml"]})
     expected.update({key: "directory" for key in ["Contents/Helpers/Brath.app", brath, brath + "/MacOS", brath + "/_CodeSignature"]})
     expected.update({key: "file" for key in [brath + "/MacOS/Brath", brath + "/Info.plist", brath + "/_CodeSignature/CodeResources"]})
     expected["Contents/Resources"] = "directory"
@@ -61,9 +61,9 @@ def github_json(endpoint):
 
 def latest_version(destination):
     from urllib.parse import quote
-    release = github_json("repos/ffelrm/pult/releases/latest")
+    release = github_json("repos/ffelrm/homyak/releases/latest")
     tag = release["tag_name"]
-    content = github_json("repos/ffelrm/pult/contents/Resources/Info.plist?ref=" + quote(tag, safe=""))
+    content = github_json("repos/ffelrm/homyak/contents/Resources/Info.plist?ref=" + quote(tag, safe=""))
     Path(destination).write_bytes(base64.b64decode(content["content"]))
     print("Последний выпуск: " + tag)
 
@@ -84,7 +84,7 @@ def configure_feed(plist, helper_plist, url):
         raise ValueError("Тестовая лента должна быть локальным HTTP(S)-адресом")
     values = read_plist(plist)
     values["SUFeedURL"] = url
-    values["PULTLocalUpdateTesting"] = True
+    values["HOMYAKLocalUpdateTesting"] = True
     Path(plist).write_bytes(plistlib.dumps(values))
     helper = read_plist(helper_plist)
     helper["NSAppTransportSecurity"] = {"NSAllowsLocalNetworking": True}
@@ -97,14 +97,14 @@ def command_output(arguments):
 
 def check_security(app):
     app = Path(app)
-    if read_plist(app / "Contents/Info.plist").get("PULTLocalUpdateTesting"):
+    if read_plist(app / "Contents/Info.plist").get("HOMYAKLocalUpdateTesting"):
         raise ValueError("Тестовый обход простоя запрещён в выпуске")
     agent = app / "Contents/Library/LaunchAgents/local.pult.agent.plist"
     if read_plist(agent) != read_plist(ROOT / "Resources/local.pult.agent.plist"):
         raise ValueError("Неверная конфигурация LaunchAgent")
     main = app / "Contents/MacOS/Pult"
-    helper = app / "Contents/Helpers/PultUpdater.app"
-    binary = helper / "Contents/MacOS/PultUpdater"
+    helper = app / "Contents/Helpers/HomyakUpdater.app"
+    binary = helper / "Contents/MacOS/HomyakUpdater"
     brath = app / "Contents/Helpers/Brath.app"
     brath_binary = brath / "Contents/MacOS/Brath"
     brath_info = read_plist(brath / "Contents/Info.plist")
@@ -114,7 +114,7 @@ def check_security(app):
     if brath_rights != {"com.apple.security.app-sandbox": True}:
         raise ValueError("Brath должен работать в песочнице без дополнительных прав")
     rights = plistlib.loads(command_output(["/usr/bin/codesign", "-d", "--entitlements", ":-", str(main)]))
-    if rights != read_plist(ROOT / "Resources/Pult.entitlements"):
+    if rights != read_plist(ROOT / "Resources/Homyak.entitlements"):
         raise ValueError("Права Хомяка отличаются от исходной песочницы")
     for key in ["com.apple.security.device.microphone", "com.apple.security.device.audio-input"]:
         if rights.get(key) is not True:
@@ -127,7 +127,8 @@ def check_security(app):
             raise ValueError("Запрещённые права Хомяка: " + key)
     for executable in [main, binary, brath_binary]:
         metadata = subprocess.run(["/usr/bin/codesign", "-dv", "--verbose=4", str(executable)], capture_output=True, text=True, check=True, timeout=30).stderr
-        if "(runtime)" not in metadata:
+        flags = re.search(r"\bflags=0x([0-9a-fA-F]+)\b", metadata)
+        if flags is None or not int(flags[1], 16) & 0x10000:
             raise ValueError("Отсутствует hardened runtime: " + str(executable))
     libraries = command_output(["/Library/Developer/CommandLineTools/usr/bin/otool", "-L", str(main)]).decode()
     if "Sparkle" in libraries:
@@ -143,7 +144,7 @@ def check_security(app):
     if helper_rights != expected:
         raise ValueError("Неверные права помощника")
     symbols = command_output(["/Library/Developer/CommandLineTools/usr/bin/nm", "-u", str(binary)]).decode()
-    forbidden = ["NSPasteboard", "AXIsProcessTrusted", "AXUIElement", "CGEventTap", "CGRequest", "CGPreflight", "CGWindowList", "CGDisplayStream", "SCShareableContent", "SCStream", "SecItem", "SecKeychain", "PultCore", "ClipboardModule", "ScreenshotModule"]
+    forbidden = ["NSPasteboard", "AXIsProcessTrusted", "AXUIElement", "CGEventTap", "CGRequest", "CGPreflight", "CGWindowList", "CGDisplayStream", "SCShareableContent", "SCStream", "SecItem", "SecKeychain", "HomyakCore", "ClipboardModule", "ScreenshotModule"]
     for symbol in forbidden:
         if symbol in symbols:
             raise ValueError("Помощник обращается к данным или разрешениям Хомяка: " + symbol)
@@ -162,10 +163,10 @@ def signing_entitlements(source, metadata, destination):
 
 
 def check_release_environment(mode):
-    if "PULT_FEED_URL" in os.environ:
-        raise ValueError("PULT_FEED_URL запрещён при выпуске")
+    if "HOMYAK_FEED_URL" in os.environ:
+        raise ValueError("HOMYAK_FEED_URL запрещён при выпуске")
     if mode != "dry":
-        for key in ["PULT_SPARKLE_PUBLIC_KEY_FILE", "PULT_SPARKLE_KEY_FILE"]:
+        for key in ["HOMYAK_SPARKLE_PUBLIC_KEY_FILE", "HOMYAK_SPARKLE_KEY_FILE"]:
             if key in os.environ:
                 raise ValueError(f"{key} разрешён только с --dry-run")
 
@@ -196,7 +197,7 @@ def appcast(plist, archive, signature, notes, output):
     ET.SubElement(item, f"{{{SPARKLE}}}shortVersionString").text = version
     ET.SubElement(item, f"{{{SPARKLE}}}minimumSystemVersion").text = values["LSMinimumSystemVersion"]
     ET.SubElement(item, "enclosure", {
-        "url": f"https://github.com/ffelrm/pult/releases/download/v{version}/Pult.zip",
+        "url": f"https://github.com/ffelrm/homyak/releases/download/v{version}/Homyak.zip",
         "length": str(Path(archive).stat().st_size), "type": "application/octet-stream",
         f"{{{SPARKLE}}}edSignature": signature,
     })

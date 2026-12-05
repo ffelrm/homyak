@@ -10,19 +10,10 @@ INTERNAL_LITERALS = {
     "Sources/BrathProtocol/BrathEventSender.swift": {"Pult Brath events"},
     "Sources/ClipboardModule/ClipStore.swift": {"Pult"},
     "Sources/ClipboardModule/CopyLessImporter.swift": {"Screenshots/.pult-import"},
-    "Sources/LayoutModule/LayoutDiagnostics.swift": {"Pult layout diagnostics"},
-    "Sources/LayoutModule/LayoutModule.swift": {"Pult layout events"},
-    "Sources/LayoutModule/LayoutSelection.swift": {"Pult layout clipboard"},
-    "Sources/LayoutModule/LayoutTapLock.swift": {"Pult.layout.lock."},
-    "Sources/Pult/FrameRendering.swift": {"PultTruncationToken"},
-    "Sources/Pult/SettingsView.swift": {"Pult.Settings"},
-    "Sources/Pult/main.swift": {"Pult/process.lock"},
-    "Sources/PultCore/LayoutVocabulary.swift": {"Pult layout vocabulary persistence"},
-    "Sources/PultCore/LoginLaunchController.swift": {"Contents/Library/LaunchAgents/local.pult.agent.plist"},
-    "Sources/PultCore/UpdatePreferences.swift": {"PultUpdateStatusDidChange"},
-    "Sources/PultUpdateProtocol/LaunchAgentRestart.swift": {r"gui/\(getuid())/local.pult.agent", "Contents/MacOS/Pult"},
-    "Sources/PultUpdater/main.swift": {"Contents/MacOS/Pult"},
-    "Sources/PultUpdates/UpdateController.swift": {"Contents/Helpers/PultUpdater.app"},
+    "Sources/Homyak/main.swift": {"Pult/process.lock"},
+    "Sources/HomyakCore/LoginLaunchController.swift": {"Contents/Library/LaunchAgents/local.pult.agent.plist"},
+    "Sources/HomyakUpdateProtocol/LaunchAgentRestart.swift": {r"gui/\(getuid())/local.pult.agent", "Contents/MacOS/Pult"},
+    "Sources/HomyakUpdater/main.swift": {"Contents/MacOS/Pult"},
 }
 SWIFT_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', re.DOTALL)
 
@@ -34,7 +25,7 @@ def require(condition, message):
 
 def check_sources():
     for path in sorted((ROOT / "Sources").rglob("*.swift")):
-        if "PultChecks" in path.parts:
+        if "HomyakChecks" in path.parts:
             continue
         relative = str(path.relative_to(ROOT))
         for token in SWIFT_TOKEN.finditer(path.read_text()):
@@ -49,7 +40,7 @@ def check_sources():
     for path in sorted((ROOT / "Resources").rglob("*")):
         if path.suffix == ".plist":
             values = plistlib.loads(path.read_bytes())
-            executable = {"PultUpdater-Info.plist": "PultUpdater", "Brath-Info.plist": "Brath"}.get(path.name, "Pult")
+            executable = {"HomyakUpdater-Info.plist": "HomyakUpdater", "Brath-Info.plist": "Brath"}.get(path.name, "Pult")
             for key, value in values.items():
                 if path.name == "local.pult.agent.plist" and key in {"Label", "BundleProgram"}:
                     expected = {"Label": "local.pult.agent", "BundleProgram": "Contents/MacOS/Pult"}
@@ -57,10 +48,10 @@ def check_sources():
                 elif key == "CFBundleExecutable":
                     require(value == executable, f"Changed executable in {path}")
                 elif key == "CFBundleIdentifier":
-                    identifier = {"PultUpdater": "local.pult.updater", "Brath": "local.pult.brath"}.get(executable, "local.pult")
+                    identifier = {"HomyakUpdater": "local.pult.updater", "Brath": "local.pult.brath"}.get(executable, "local.pult")
                     require(value == identifier, f"Changed bundle ID in {path}")
                 elif key == "SUFeedURL":
-                    require(value == "https://github.com/ffelrm/pult/releases/latest/download/appcast.xml",
+                    require(value == "https://github.com/ffelrm/homyak/releases/latest/download/appcast.xml",
                             f"Changed update feed in {path}")
                 elif isinstance(value, str):
                     require(not OLD_NAME.search(value),
@@ -72,7 +63,7 @@ def check_sources():
 def check_bundle(app):
     for bundle, identifier, executable in [
         (app, "local.pult", "Pult"),
-        (app / "Contents/Helpers/PultUpdater.app", "local.pult.updater", "PultUpdater"),
+        (app / "Contents/Helpers/HomyakUpdater.app", "local.pult.updater", "HomyakUpdater"),
     ]:
         info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
         require(info["CFBundleDisplayName"] == "Хомяк", f"Wrong display name in {bundle}")
@@ -91,7 +82,7 @@ if __name__ == "__main__":
     try:
         check_sources()
         if sys.argv[1:] != ["--sources-only"]:
-            check_bundle(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build/Pult.app")
+            check_bundle(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build/Homyak.app")
     except (ValueError, KeyError, OSError) as error:
         print(error, file=sys.stderr)
         sys.exit(1)

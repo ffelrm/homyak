@@ -1,7 +1,7 @@
 # Итоги прототипа — 30.11.2026
 
-Код прототипа — в коммите `52fc74c`, файл `Sources/Pult/Probe.swift`; сборка `scripts/build.sh`, запуск фазами
-`open -n build/Pult.app --args --phase passive|keyboard|layout|screen`. Отчёт пишется в `probe/report.log`.
+Код прототипа — в коммите `52fc74c`, файл `Sources/Homyak/Probe.swift`; сборка `scripts/build.sh`, запуск фазами
+`open -n build/Homyak.app --args --phase passive|keyboard|layout|screen`. Отчёт пишется в `probe/report.log`.
 Мак: macOS 27.0.1 (26A434), Apple Silicon, Swift 6.4.2 из Command Line Tools, Xcode не установлен.
 Подпись на прототипе — без сертификата, песочница включена, права на сеть нет.
 
@@ -27,8 +27,8 @@
 
 ## Подпись своим сертификатом — проверено 30.11.2026
 
-- Сертификат «Pult Local Signing» (самоподписанный, «Подпись кода», RSA 3072, до 27.11.2036) лежит в
-  связке «Вход», codesign пользуется им без запроса. `scripts/build.sh` берёт его сам, если найдёт.
+- Существующий сертификат «Pult Local Signing» (самоподписанный, «Подпись кода», RSA 3072, до 27.11.2036) лежит в
+  связке «Вход», codesign пользуется им без запроса. `scripts/build.sh` выбирает «Homyak Local Signing», а при его отсутствии — этот прежний сертификат.
 - Требование подписи: `identifier "local.pult" and certificate leaf = H"96b54a56…"` — не зависит от сборки.
 - Проверка: разрешения выданы сборке с CDHash `17976677…`, после правки кода и пересборки (новый CDHash)
   «Мониторинг ввода» и «Универсальный доступ» остались, отправленное нажатие дошло до перехватчика.

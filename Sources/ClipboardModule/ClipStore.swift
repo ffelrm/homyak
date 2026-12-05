@@ -1,6 +1,6 @@
 import Foundation
 import SQLite3
-import PultCore
+import HomyakCore
 
 public struct ClipRecord: Identifiable, Equatable, Sendable {
     public let id: Int64

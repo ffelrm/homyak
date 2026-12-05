@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
-import PultCore
+import HomyakCore
 import BrathProtocol
 
 public final class LayoutModule {
@@ -22,7 +22,7 @@ public final class LayoutModule {
     }
     public var onStatusChange: (() -> Void)?
     private let hotkeys: HotkeyCenter
-    private let settings: PultSettings
+    private let settings: HomyakSettings
     private let lock = LayoutTapLock()
     private let tapInput: LayoutTapInput
     private let spaceHoldCenter: SpaceHoldCenter
@@ -92,7 +92,7 @@ public final class LayoutModule {
     private var retainedQueue = LayoutRetainedQueue<CGEvent>()
     private var activationGate = LayoutActivationGate()
     private var sourceAfterActivationReplay = false
-    public init(settings: PultSettings = .shared, hotkeys: HotkeyCenter = .shared, spaceHoldCenter: SpaceHoldCenter = .shared, spaceHoldNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, spaceHoldScheduler: LayoutSpaceHold.Scheduler? = nil) {
+    public init(settings: HomyakSettings = .shared, hotkeys: HotkeyCenter = .shared, spaceHoldCenter: SpaceHoldCenter = .shared, spaceHoldNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, spaceHoldScheduler: LayoutSpaceHold.Scheduler? = nil) {
         self.settings = settings; self.hotkeys = hotkeys
         self.spaceHoldCenter = spaceHoldCenter
         self.spaceHoldNow = spaceHoldNow
@@ -124,12 +124,12 @@ public final class LayoutModule {
         }
         refresh()
         refreshHotkey()
-        observers.append(NotificationCenter.default.addObserver(forName: .pultSettingsDidChange, object: settings, queue: .main) { [weak self] notification in
+        observers.append(NotificationCenter.default.addObserver(forName: .homyakSettingsDidChange, object: settings, queue: .main) { [weak self] notification in
             if notification.userInfo?["key"] as? String == "layoutVocabulary" { return }
             self?.refresh()
             if notification.userInfo?["key"] as? String == "layoutCaseHotkey" { self?.refreshHotkey() }
         })
-        observers.append(NotificationCenter.default.addObserver(forName: .pultHotkeyRecordingChanged, object: nil, queue: .main) { [weak self] notification in
+        observers.append(NotificationCenter.default.addObserver(forName: .homyakHotkeyRecordingChanged, object: nil, queue: .main) { [weak self] notification in
             guard let self else { return }
             self.lock.lock()
             self.recording = notification.userInfo?["recording"] as? Bool ?? false
@@ -297,7 +297,7 @@ public final class LayoutModule {
             self.lock.lock(); self.spaceHold.setAvailable(false); self.tap = nil; self.tapLoop = nil; self.thread = nil; self.lock.unlock()
         }
         self.thread = thread
-        thread.name = "Pult layout events"
+        thread.name = "Homyak layout events"
         thread.start()
     }
     private func receive(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {

@@ -1,8 +1,8 @@
 # Выпуск
 
-Выпуск — архив `Pult.zip` и подписанная запись о нём в `appcast.xml` на странице [Releases](https://github.com/ffelrm/pult/releases). Имя архива не меняется, поэтому ссылка `releases/latest/download/Pult.zip` и команда установки из README всегда ведут на последний выпуск.
+Выпуск — архив `Homyak.zip` и подписанная запись о нём в `appcast.xml` на странице [Releases](https://github.com/ffelrm/homyak/releases). Имя архива не меняется, поэтому ссылка `releases/latest/download/Homyak.zip` и команда установки из README всегда ведут на последний выпуск.
 
-Подпись идёт на Mac владельца: сертификат не покидает его связку ключей, в GitHub не хранятся никакие секреты. В любой выпуск не попадает личный словарь сокращений `local/layout-seed.txt`: сценарий выпуска останавливается, если в сборке есть любой файл, кроме программы, `Info.plist`, plist агента, локализаций имени, подписи, бандла PultUpdater с пустой лентой отмены и точного списка файлов Sparkle 2.10.1 из `scripts/sparkle-files.json`. Лишний файл внутри фреймворка также останавливает выпуск.
+Подпись идёт на Mac владельца: сертификат не покидает его связку ключей, в GitHub не хранятся никакие секреты. В любой выпуск не попадает личный словарь сокращений `local/layout-seed.txt`: сценарий выпуска останавливается, если в сборке есть любой файл, кроме программы, `Info.plist`, plist агента, локализаций имени, подписи, бандла HomyakUpdater с пустой лентой отмены и точного списка файлов Sparkle 2.10.1 из `scripts/sparkle-files.json`. Лишний файл внутри фреймворка также останавливает выпуск.
 
 ## Ключ обновлений — один раз
 
@@ -15,26 +15,26 @@
 
 `generate_keys` создаёт закрытый ключ EdDSA в связке ключей владельца; его не добавляют в репозиторий. Публичный ключ в `Resources/sparkle-public-ed-key.txt` добавляют в git. Сборка переносит его в `SUPublicEDKey` и останавливается, если файл отсутствует или ключ неверного размера. Без закрытого ключа выпуск невозможен. Сделайте защищённую резервную копию закрытого ключа средствами `generate_keys -x`; потеря ключа лишит установленные копии возможности принимать следующие обновления. Не меняйте ключ между выпусками без процедуры ротации Sparkle.
 
-Настоящий выпуск использует `sign_update` со связкой ключей. Переменные `PULT_SPARKLE_PUBLIC_KEY_FILE` и `PULT_SPARKLE_KEY_FILE` запрещены вне `--dry-run`, даже если заданы пустыми. Перед упаковкой сценарий сверяет `SUPublicEDKey` приложения и рабочий файл ключа с `Resources/sparkle-public-ed-key.txt` из `HEAD`. Подпись архива дополнительно проверяется этим публичным ключом; несовпадение останавливает выпуск.
+Настоящий выпуск использует `sign_update` со связкой ключей. Переменные `HOMYAK_SPARKLE_PUBLIC_KEY_FILE` и `HOMYAK_SPARKLE_KEY_FILE` запрещены вне `--dry-run`, даже если заданы пустыми. Перед упаковкой сценарий сверяет `SUPublicEDKey` приложения и рабочий файл ключа с `Resources/sparkle-public-ed-key.txt` из `HEAD`. Подпись архива дополнительно проверяется этим публичным ключом; несовпадение останавливает выпуск.
 
 Для локальной проверки без связки ключей:
 
 ```bash
 swift scripts/update-crypto.swift generate-test-key local/sparkle-test
-PULT_SPARKLE_PUBLIC_KEY_FILE="$PWD/local/sparkle-test/public-key.txt" \
-PULT_SPARKLE_KEY_FILE="$PWD/local/sparkle-test/private-key.txt" scripts/release.sh --dry-run
+HOMYAK_SPARKLE_PUBLIC_KEY_FILE="$PWD/local/sparkle-test/public-key.txt" \
+HOMYAK_SPARKLE_KEY_FILE="$PWD/local/sparkle-test/private-key.txt" scripts/release.sh --dry-run
 ```
 
-Одноразовые ключи находятся в игнорируемом `local/`; такую сборку не публикуют. `PULT_SPARKLE_PUBLIC_KEY_FILE` нужен только для проверки — настоящие выпуски используют канонический публичный ключ.
+Одноразовые ключи находятся в игнорируемом `local/`; такую сборку не публикуют. `HOMYAK_SPARKLE_PUBLIC_KEY_FILE` нужен только для проверки — настоящие выпуски используют канонический публичный ключ.
 
 ## Бета: своя подпись
 
 ```bash
 scripts/release.sh --local
-gh release create v<версия> build/release/Pult.zip build/release/appcast.xml --title "Хомяк <версия>, бета без подписи Apple" --notes-file <заметки>
+gh release create v<версия> build/release/Homyak.zip build/release/appcast.xml --title "Хомяк <версия>, бета без подписи Apple" --notes-file <заметки>
 ```
 
-Сборку подписывает сертификат «Pult Local Signing» из связки ключей этого Mac. Основной Хомяк всегда сохраняет hardened runtime и library validation. Только PultUpdater получает `com.apple.security.cs.disable-library-validation` при подписи без Team ID. Team ID определяется по фактически подписанному фреймворку; для Developer ID исключение отсутствует. Помощник без песочницы не получает разрешения Хомяка и не линкует модули истории. Основной процесс остаётся в песочнице без сети. Сценарий выпуска проверяет эти права, ссылки бинарей и список запрещённых API помощника.
+Сборку подписывает сертификат «Homyak Local Signing» из связки ключей этого Mac; если его нет, используется существующий «Pult Local Signing», чтобы сохранить разрешения. Основной Хомяк всегда сохраняет hardened runtime и library validation. Только HomyakUpdater получает `com.apple.security.cs.disable-library-validation` при подписи без Team ID. Team ID определяется по фактически подписанному фреймворку; для Developer ID исключение отсутствует. Помощник без песочницы не получает разрешения Хомяка и не линкует модули истории. Основной процесс остаётся в песочнице без сети. Сценарий выпуска проверяет эти права, ссылки бинарей и список запрещённых API помощника.
 
 Осознанные ограничения беты:
 - поставить без предупреждения можно только командой из README; скачанный браузером архив macOS не запустит, пока человек не нажмёт «Всё равно открыть» в «Конфиденциальности и безопасности»;
@@ -52,7 +52,7 @@ gh release create v<версия> build/release/Pult.zip build/release/appcast.x
 3. Пароль приложения на [account.apple.com](https://account.apple.com) → «Вход и безопасность» → «Пароли приложений», затем один раз в Терминале:
 
    ```bash
-   xcrun notarytool store-credentials pult-notary --apple-id <Apple ID> --team-id <Team ID>
+   xcrun notarytool store-credentials homyak-notary --apple-id <Apple ID> --team-id <Team ID>
    ```
 
    Команда спросит пароль приложения и сохранит его в связке ключей. Team ID — на [developer.apple.com/account](https://developer.apple.com/account) в разделе Membership.
@@ -61,16 +61,16 @@ gh release create v<версия> build/release/Pult.zip build/release/appcast.x
 
 ```bash
 scripts/release.sh
-gh release create v<версия> build/release/Pult.zip build/release/appcast.xml --title "Хомяк <версия>" --notes-file <заметки>
+gh release create v<версия> build/release/Homyak.zip build/release/appcast.xml --title "Хомяк <версия>" --notes-file <заметки>
 ```
 
 Первая установка выпуска с подписью Apple поверх беты один раз попросит заново выдать разрешения: сертификат другой.
 
 ## Перед любым выпуском
 
-- Поднять `CFBundleShortVersionString` и целочисленный `CFBundleVersion` в `Resources/Info.plist`, добавить заметки `docs/releases/<версия>.md` (или указать `PULT_RELEASE_NOTES_FILE`), закоммитить. Сценарий получает последний выпуск с GitHub через `gh api`, читает `Info.plist` по его тегу и требует строго большего номера сборки. Недоступность GitHub останавливает выпуск.
+- Поднять `CFBundleShortVersionString` и целочисленный `CFBundleVersion` в `Resources/Info.plist`, добавить заметки `docs/releases/<версия>.md` (или указать `HOMYAK_RELEASE_NOTES_FILE`), закоммитить. Сценарий получает последний выпуск с GitHub через `gh api`, читает `Info.plist` по его тегу и требует строго большего номера сборки. Недоступность GitHub останавливает выпуск.
 - Запустить `scripts/release.sh --local` для беты или `scripts/release.sh` для Apple. Сценарий собирает без личного словаря, проверяет список файлов и вложенные подписи, при необходимости нотариализует, подписывает итоговый архив и создаёт `appcast.xml` с номером сборки, версией, размером, EdDSA-подписью и заметками.
-- Выполнить напечатанную команду `gh release create` с обоими файлами. Лента всегда доступна по `releases/latest/download/appcast.xml`, а её архив — по `releases/download/v<версия>/Pult.zip`.
+- Выполнить напечатанную команду `gh release create` с обоими файлами. Лента всегда доступна по `releases/latest/download/appcast.xml`, а её архив — по `releases/download/v<версия>/Homyak.zip`.
 - `scripts/release.sh --dry-run` собирает то же своей подписью без проверок дерева и тега, чтобы посмотреть, что попадёт в архив.
 
 ## Осознанные ограничения
@@ -78,19 +78,22 @@ gh release create v<версия> build/release/Pult.zip build/release/appcast.x
 - Сборка только для Apple Silicon.
 - Версии 0.1.0 и 0.2.0 не содержат автообновления: их пользователи один раз ставят 0.3.0 командой установки. Следующие версии приходят автоматически.
 - Переход A → B, отказ неверной подписи и отмену во время подготовки следует проверить на машине владельца перед публикацией. Локальные проверки политики и криптографии не заменяют этот прогон. Инструкции: [локальная проверка](update-local-check.md).
-- `PULT_FEED_URL` запрещён в любом режиме release.sh; это только переключатель локальной проверки build.sh.
+- `HOMYAK_FEED_URL` запрещён в любом режиме release.sh; это только переключатель локальной проверки build.sh.
 - Идентификатор `local.pult` не меняется: от него зависит папка песочницы, и смена стёрла бы у текущих пользователей историю и настройки.
 
-В бандл также входит Contents/Library/LaunchAgents/local.pult.agent.plist. check-files проверяет его наличие, check-security — точное содержимое и отсутствие PULTLocalUpdateTesting. Перед выпуском выполните установочный путь в modal run loop по [локальной инструкции](update-local-check.md), затем отдельно проверьте регистрацию агента, повторный вход, падение и успешный выход на установленной копии. Версию меняет ответственный за выпуск.
+В бандл также входит Contents/Library/LaunchAgents/local.pult.agent.plist. check-files проверяет его наличие, check-security — точное содержимое и отсутствие HOMYAKLocalUpdateTesting. Перед выпуском выполните установочный путь в modal run loop по [локальной инструкции](update-local-check.md), затем отдельно проверьте регистрацию агента, повторный вход, падение и успешный выход на установленной копии. Версию меняет ответственный за выпуск.
 
 ## Видимое имя и совместимость
 
-Программа называется «Хомяк». Файлы `Pult.app`, `PultUpdater.app`, бинарники,
-таргеты SwiftPM, идентификаторы `local.pult`, `local.pult.updater` и
-`local.pult.agent`, репозиторий и лента `ffelrm/pult` сохраняют внутренние имена.
+Программа называется «Хомяк». Новые сборки и архивы называются `Homyak.app` и
+`Homyak.zip`, помощник — `HomyakUpdater.app`; модули, типы и таргеты SwiftPM
+используют `Homyak`. Репозиторий и лента находятся в `ffelrm/homyak`.
+Идентификаторы `local.pult`, `local.pult.updater` и `local.pult.agent`, а также
+исполняемый файл основного приложения `Contents/MacOS/Pult` сохраняются.
 Служба Keychain `local.pult`, учётная запись `history-key`, база
 `Application Support/Pult/clipboard.sqlite`, ключи настроек и каналы уведомлений
-не переименовываются.
+не переименовываются. Запись ключа истории получает подпись «Хомяк»; поиск ключа
+продолжает использовать службу и учётную запись.
 
 Оба бандла содержат `CFBundleDisplayName` и `CFBundleName` со значением «Хомяк»,
 `LSHasLocalizedDisplayName` и локализации `ru.lproj/InfoPlist.strings` и
@@ -99,30 +102,26 @@ gh release create v<версия> build/release/Pult.zip build/release/appcast.x
 [Display Names](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPFileSystem/Articles/DisplayNames.html),
 [локализация Info.plist](https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/AboutInformationPropertyListFiles.html).
 Apple оговаривает, что Finder может предпочесть имя файла, если оно отличается
-от нелокализованного `CFBundleDisplayName`. В этом выпуске осознанно сохраняется
-файл `Pult.app`: Finder может показывать `Pult.app`, хотя имя в метаданных —
-«Хомяк». Это принятое ограничение выпуска; переименование файла не входит
-в эту правку. Значение в plist само по себе не подтверждает отображение
-в Finder, Spotlight и «Объектах входа».
-В проверке предыдущего круга `Bundle` возвращал «Хомяк», а
-`FileManager.displayName(atPath:)` — `Pult.app`; команды `mdls` и `defaults read`
-в песочнице работника не смогли прочитать метаданные пакета.
+от нелокализованного `CFBundleDisplayName`. Новая установка создаёт `Homyak.app`;
+существующая `Pult.app` обновляется на месте и сохраняет имя папки для агента входа.
+Sparkle находит установленное приложение по идентификатору бандла. Значение в
+plist само по себе не подтверждает отображение в Finder, Spotlight и
+«Объектах входа»; это проверяет ответственный за выпуск на установленной копии.
 
 После сборки проверить:
 
 ```bash
-python3 scripts/check_display_names.py build/Pult.app
-mdls -name kMDItemDisplayName build/Pult.app
-defaults read "$PWD/build/Pult.app/Contents/Info.plist"
+python3 scripts/check_display_names.py build/Homyak.app
+mdls -name kMDItemDisplayName build/Homyak.app
+defaults read "$PWD/build/Homyak.app/Contents/Info.plist"
 ```
 
 Проверка строк просматривает строковые литералы производственных Swift-файлов
 и ресурсы. Исключения перечислены в `scripts/check_display_names.py`: внутренние
-строки `local.pult*`, путь базы и импорта, имена очередей и потока, ключ блокировки,
-идентификаторы панели, маркера усечения и уведомления, пути к помощнику и
+строки `local.pult*`, путь базы и импорта, очередь Brath, путь к основному
 исполняемому файлу, файл блокировки процесса, путь plist агента и имя службы
 `gui/<uid>/local.pult.agent`. В plist агента исключены только `Label` и
 `BundleProgram`, причём их значения проверяются на точное совпадение.
-Имена типов, импортов и таргетов не являются видимыми строками; тестовые фикстуры
-`PultChecks` используют прежние технические имена. Сборка запускает эту проверку
+Тестовые фикстуры `HomyakChecks` также сохраняют строки совместимости, но
+используют новые пути сборки и помощника. Сборка запускает проверку имён
 автоматически; список допустимых файлов выпуска учитывает обе локализации.

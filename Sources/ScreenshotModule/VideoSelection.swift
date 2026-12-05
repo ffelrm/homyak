@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 import AppKit
-import PultCore
+import HomyakCore
 
 public struct VideoSelectionResult: Equatable, Sendable {
     public var rect: CGRect

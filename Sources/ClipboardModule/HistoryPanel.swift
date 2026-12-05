@@ -1,5 +1,5 @@
 import AppKit
-import PultCore
+import HomyakCore
 import Carbon.HIToolbox
 import ImageIO
 import UniformTypeIdentifiers
@@ -424,7 +424,7 @@ private final class PreviewRequests: @unchecked Sendable {
         var selectable: Bool { if case .heading = self { return false }; return true }
     }
     private let model: HistoryModel
-    private let settings: PultSettings
+    private let settings: HomyakSettings
     private let settingsButton = HistoryButton()
     private let appearanceButton = HistoryButton()
     private var screenshotDepth = 0
@@ -488,7 +488,7 @@ private final class PreviewRequests: @unchecked Sendable {
 
     private let createSnippet: (SnippetDraft) -> Void
 
-    init(model: HistoryModel, settings: PultSettings = .shared, paste: @escaping ([HistorySelection], Bool) -> Void, snippet: @escaping (Snippet) -> Void, action: @escaping (ClipboardAction, ClipRecord) -> Void, createSnippet: @escaping (SnippetDraft) -> Void = { _ in }, copy: @escaping ([HistorySelection]) -> Void = { _ in }) {
+    init(model: HistoryModel, settings: HomyakSettings = .shared, paste: @escaping ([HistorySelection], Bool) -> Void, snippet: @escaping (Snippet) -> Void, action: @escaping (ClipboardAction, ClipRecord) -> Void, createSnippet: @escaping (SnippetDraft) -> Void = { _ in }, copy: @escaping ([HistorySelection]) -> Void = { _ in }) {
         self.model = model
         self.settings = settings
         self.createSnippet = createSnippet
@@ -664,8 +664,8 @@ private final class PreviewRequests: @unchecked Sendable {
         model.onChange = { [weak self] in self?.refresh() }
         NotificationCenter.default.addObserver(self, selector: #selector(screenGeometryChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(screenGeometryChanged), name: NSWindow.didChangeScreenNotification, object: self)
-        NotificationCenter.default.addObserver(self, selector: #selector(screenshotWillBegin), name: .pultScreenshotWillBegin, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(screenshotDidEnd), name: .pultScreenshotDidEnd, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(screenshotWillBegin), name: .homyakScreenshotWillBegin, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(screenshotDidEnd), name: .homyakScreenshotDidEnd, object: nil)
         refresh()
         defaultButtonCell = insertButton.cell as? NSButtonCell
     }
@@ -679,11 +679,11 @@ private final class PreviewRequests: @unchecked Sendable {
         }
     }
 
-    @objc private func openSettings() { NotificationCenter.default.post(name: .pultOpenSettings, object: nil) }
+    @objc private func openSettings() { NotificationCenter.default.post(name: .homyakOpenSettings, object: nil) }
 
     func appearanceMenu() -> NSMenu {
         let menu = NSMenu()
-        for (index, value) in PultAppearance.allCases.enumerated() {
+        for (index, value) in HomyakAppearance.allCases.enumerated() {
             let item = NSMenuItem(title: value.title, action: #selector(chooseAppearance(_:)), keyEquivalent: "")
             item.tag = index
             item.target = self
@@ -697,8 +697,8 @@ private final class PreviewRequests: @unchecked Sendable {
         appearanceMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
     }
     @objc private func chooseAppearance(_ sender: NSMenuItem) {
-        guard PultAppearance.allCases.indices.contains(sender.tag) else { return }
-        settings.appearance = PultAppearance.allCases[sender.tag]
+        guard HomyakAppearance.allCases.indices.contains(sender.tag) else { return }
+        settings.appearance = HomyakAppearance.allCases[sender.tag]
     }
     @objc private func screenshotWillBegin() { screenshotDepth += 1 }
     @objc private func screenshotDidEnd() {

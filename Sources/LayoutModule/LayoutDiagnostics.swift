@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 import os
-import PultCore
+import HomyakCore
 
 public enum LayoutLogEvent: String, CaseIterable {
     case tapCreated = "tap created"
@@ -164,7 +164,7 @@ public struct LayoutSourceChangeDiagnostic {
 }
 
 public struct LayoutDiagnostics {
-    private static let queue = DispatchQueue(label: "Pult layout diagnostics", qos: .utility)
+    private static let queue = DispatchQueue(label: "Homyak layout diagnostics", qos: .utility)
     private static let logger = Logger(subsystem: "local.pult", category: "layout")
     private var inactive: LayoutLogEvent?
     private var emptyReason: LayoutEmptyWordReason = .initial

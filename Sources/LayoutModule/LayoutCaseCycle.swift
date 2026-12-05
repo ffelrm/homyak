@@ -1,6 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
-import PultCore
+import HomyakCore
 
 public enum LayoutCaseShortcut {
     public static func matches(code: UInt16, flags: CGEventFlags, combo: KeyCombo) -> Bool {

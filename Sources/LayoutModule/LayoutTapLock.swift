@@ -4,7 +4,7 @@ import Synchronization
 
 public final class LayoutTapLock {
     private let active = Atomic<Bool>(false)
-    private let ownershipKey = "Pult.layout.lock." + UUID().uuidString
+    private let ownershipKey = "Homyak.layout.lock." + UUID().uuidString
     private let acquire: () -> Void
     private let release: () -> Void
     private var depth = 0

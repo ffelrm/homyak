@@ -33,7 +33,7 @@ Sandbox, в которой работает Brath, межпроцессный Ac
 наведение мгновенно скрывает спрайт, во сне остаётся одна неподвижная z.
 
 Лист кадров, формы и сценариев:
-`swift run --disable-sandbox --cache-path .build/cache PultChecks --brath-sheet .build/brath-sheet.png`.
+`swift run --disable-sandbox --cache-path .build/cache HomyakChecks --brath-sheet .build/brath-sheet.png`.
 Лист моделирует непрозрачный физический вырез; в раскадровке показан срез у его правой стороны.
 Живой показ, замер CPU <1 % и энергопотребления выполняются на MacBook владельца до выпуска.
 

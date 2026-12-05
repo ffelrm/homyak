@@ -35,7 +35,7 @@
 	<key>SUEnableSystemProfiling</key>
 	<false/>
 	<key>SUFeedURL</key>
-	<string>https://github.com/ffelrm/pult/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/ffelrm/homyak/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>BUILD_REQUIRES_SPARKLE_PUBLIC_KEY</string>
 	<key>SUScheduledCheckInterval</key>

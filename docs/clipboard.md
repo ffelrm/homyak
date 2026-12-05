@@ -106,10 +106,10 @@ apikey/api_key. Такие записи показывают только пер
 Все вкладки настроек используют системный шрифт 13 pt regular; заголовки разделов —
 13 pt semibold, пояснения — `secondaryLabelColor`.
 
-Шестерёнка и ⌘, отправляют `Notification.Name.pultOpenSettings` (`local.pult.openSettings`);
+Шестерёнка и ⌘, отправляют `Notification.Name.homyakOpenSettings` (`local.pult.openSettings`);
 AppDelegate открывает настройки. Окно закрывается при потере фокуса, кроме времени
-между `pultScreenshotWillBegin` (`local.pult.screenshotWillBegin`) и
-`pultScreenshotDidEnd` (`local.pult.screenshotDidEnd`). История остаётся видимой для
+между `homyakScreenshotWillBegin` (`local.pult.screenshotWillBegin`) и
+`homyakScreenshotDidEnd` (`local.pult.screenshotDidEnd`). История остаётся видимой для
 снимка, а ⇧⌘6 и настроенные глобальные сочетания Хомяка проходят через её обработчик.
 После завершения снимка неключевое окно скрывается обычным путём. Состояние снимка
 сбрасывается при открытии и закрытии истории, поэтому потерянное уведомление о
@@ -218,7 +218,7 @@ CopyLess 2.22.4; для неизвестной версии схема пров�
 Из несандбоксированной сборки SwiftPM:
 
 ```sh
-.build/release/Pult --render-frames /tmp/pult-frames --screen 1728x1117 --appearance light
+.build/release/Homyak --render-frames /tmp/homyak-frames --screen 1728x1117 --appearance light
 ```
 
 Режим не запускает обычный делегат приложения, опрос буфера, глобальные сочетания

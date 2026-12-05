@@ -1,5 +1,5 @@
 import AppKit
-import PultCore
+import HomyakCore
 
 @MainActor final class VideoChrome: NSObject, VideoSessionChrome {
     private let controls: VideoControlsWindow

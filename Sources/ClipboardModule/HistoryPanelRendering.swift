@@ -1,5 +1,5 @@
 import AppKit
-import PultCore
+import HomyakCore
 
 public func historyPanelSize(visibleFrame: CGRect) -> CGSize {
     let preferred = CGSize(width: 880, height: 520)
@@ -20,7 +20,7 @@ public func historyPanelSize(visibleFrame: CGRect) -> CGSize {
         set { panel.visibleFrameForRendering = newValue }
     }
 
-    public init(model: HistoryModel, visibleFrame: CGRect, destinationName: String? = nil, destinationBundleID: String? = nil, onPaste: @escaping ([Int64], Bool) -> Void = { _, _ in }, onCreateSnippet: @escaping (SnippetDraft) -> Void = { _ in }, settings: PultSettings = .shared) {
+    public init(model: HistoryModel, visibleFrame: CGRect, destinationName: String? = nil, destinationBundleID: String? = nil, onPaste: @escaping ([Int64], Bool) -> Void = { _, _ in }, onCreateSnippet: @escaping (SnippetDraft) -> Void = { _ in }, settings: HomyakSettings = .shared) {
         self.model = model
         panel = HistoryPanel(model: model, settings: settings, paste: { selection, textOnly in
             onPaste(selection.compactMap { if case .clip(let record) = $0 { return record.id }; return nil }, textOnly)
