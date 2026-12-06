@@ -50,9 +50,11 @@ public struct LayoutCandidate {
         }
         let originalKnown = original.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) && isKnown(original, language)
         if originalKnown {
-            guard language == .english,
-                  !digits, vocabulary?.action(for: alternate) == nil else { return Conversion() }
-            let pair = LayoutTerms.englishToRussianPairs[original.lowercased()] == alternate.lowercased() && isKnown(alternate, language.other)
+            guard language == .english, !digits else { return Conversion() }
+            let listedPair = LayoutTerms.englishToRussianPairs[original.lowercased()] == alternate.lowercased()
+            let targetRule = vocabulary?.rule(for: alternate)
+            guard targetRule == nil || (listedPair && targetRule?.source == .dictionary) else { return Conversion() }
+            let pair = listedPair && isKnown(alternate, language.other)
             let frequency = lexicon.frequency(alternate, language: .russian)
             let frequent = frequency >= 100 && max(lexicon.frequency(original, language: .english), 1) <= frequency / 20
             guard pair || frequent else { return Conversion() }
@@ -147,8 +149,12 @@ public struct LayoutCorrection {
     public func target(from language: LayoutLanguage) -> LayoutLanguage {
         typoWord == nil ? language.other : (typoLanguage ?? language)
     }
+    public var permitsInsertion: Bool {
+        !cancelled && mixedOriginal == nil && wordSuffix.isEmpty && tail.isEmpty && ![36, 76, 48].contains(boundary.stroke.code)
+    }
     public mutating func fixTypo(with strokes: [LayoutStroke], language: LayoutLanguage? = nil) {
-        guard strokes.count == word.count, !released, !cancelled else { return }
+        let insertion = strokes.count == word.count + 1 && strokes.count <= 64 && language == nil && permitsInsertion
+        guard strokes.count == word.count || insertion, (!released || insertion), !cancelled else { return }
         typoWord = strokes
         typoLanguage = language
     }
@@ -181,7 +187,9 @@ public struct LayoutCorrection {
         if released {
             var replay = LayoutBoundaryReplay()
             for item in [boundary] + tail {
-                if !send(replay.rendered(item, table: table, target: target)) { return false }
+                let insertion = typoWord.map { $0.count == word.count + 1 } ?? false
+                let rendered = insertion ? LayoutReplayStroke(item.stroke, text: item.text ?? table.string([item.stroke], in: target)) : replay.rendered(item, table: table, target: target)
+                if !send(rendered) { return false }
             }
         }
         return true

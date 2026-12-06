@@ -268,7 +268,7 @@ public enum LayoutDecision {
               reason == nil || reason == .letters || (typoFix && reason == .knownWord) else { return Result(reason, rejection: decision.rejection) }
         var typoRejection: LayoutLogEvent?
         if typoFix, !candidate.dictionaryKnown(candidate.original, language: current, known: known) {
-            let typo = LayoutTypoFix.replacement(strokes, current: .russian, table: table, enabled: true,
+            let typo = LayoutTypoFix.replacement(strokes, current: .russian, table: table, enabled: true, allowInsertion: false,
                                                  rule: vocabulary?.action(for: candidate.alternate), lexicon: lexicon, deadline: deadline, now: now, known: known)
             if let fixed = typo.strokes { return Result(.knownWord, typo: fixed) }
             typoRejection = typo.rejection
@@ -397,15 +397,17 @@ public struct LayoutReplacement {
     public let renderedWord: [LayoutReplayStroke]?
     public let undoesTypo: Bool
     public let typoChangesLayout: Bool
+    public let wordDeletionCount: Int
     public var retypingLanguage: LayoutLanguage? { undoesTypo && !typoChangesLayout ? nil : target }
     let translatesQuotes: Bool
-    public init(word: [LayoutStroke], target: LayoutLanguage, trailingSpace: Bool, tail: [LayoutReplayStroke] = [], translatesQuotes: Bool = false, replacementText: String? = nil, renderedWord: [LayoutReplayStroke]? = nil, undoesTypo: Bool = false, typoChangesLayout: Bool = false) {
+    public init(word: [LayoutStroke], target: LayoutLanguage, trailingSpace: Bool, tail: [LayoutReplayStroke] = [], translatesQuotes: Bool = false, replacementText: String? = nil, renderedWord: [LayoutReplayStroke]? = nil, undoesTypo: Bool = false, typoChangesLayout: Bool = false, wordDeletionCount: Int? = nil) {
         self.word = word; self.target = target; self.trailingSpace = trailingSpace; self.tail = tail
         self.translatesQuotes = translatesQuotes
         self.replacementText = replacementText
         self.renderedWord = renderedWord
         self.undoesTypo = undoesTypo
         self.typoChangesLayout = typoChangesLayout
+        self.wordDeletionCount = wordDeletionCount ?? word.count
     }
     @discardableResult public func perform(table: LayoutTable, select: (LayoutLanguage) -> Bool, send: (LayoutStroke) -> Bool, sendText: (LayoutStroke, String) -> Bool = { _, _ in false }) -> Bool {
         if let replacementText {
@@ -413,8 +415,9 @@ public struct LayoutReplacement {
             return send(LayoutStroke(51)) && sendText(word[0], replacementText)
         }
         guard renderedWord == nil || renderedWord?.map(\.stroke) == word else { return false }
-        guard !word.isEmpty, word.count + tail.count <= 512, (renderedWord != nil && !typoChangesLayout) || select(target) else { return false }
-        for _ in 0..<(word.count + tail.count + (trailingSpace ? 1 : 0)) { if !send(LayoutStroke(51)) { return false } }
+        guard wordDeletionCount == word.count || (undoesTypo && renderedWord != nil && wordDeletionCount == word.count + 1 && wordDeletionCount <= 64) else { return false }
+        guard !word.isEmpty, wordDeletionCount + tail.count <= 512, (renderedWord != nil && !typoChangesLayout) || select(target) else { return false }
+        for _ in 0..<(wordDeletionCount + tail.count + (trailingSpace ? 1 : 0)) { if !send(LayoutStroke(51)) { return false } }
         for item in renderedWord ?? word.map({ LayoutReplayStroke($0, text: table.string([$0], in: target)) }) {
             if !sendText(item.stroke, item.text ?? table.string([item.stroke], in: target)) { return false }
         }

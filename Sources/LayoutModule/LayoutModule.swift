@@ -80,6 +80,7 @@ public final class LayoutModule {
         var early = false
         var learningInput: LayoutTypingState.LearningInput?
         var applying = false
+        var inserting = false
         var plan: LayoutCorrection
     }
     private var correction: PendingCorrection?
@@ -456,6 +457,10 @@ public final class LayoutModule {
         if type == .keyUp { return true }
         option.cancel()
         guard type == .keyDown else { invalidate(); return true }
+        if correction?.inserting == true, correction?.applying != true {
+            LayoutDiagnostics.emit(.correctionInput)
+            correction = nil
+        }
         let code = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
         if hotkeyOK, LayoutCaseShortcut.matches(code: code, flags: flags, combo: caseHotkey) { return true }
         let stroke = LayoutStroke(code, flags: flags).preservingQuote(table: table, language: language, enabled: keepQuotes, literal: literal)
@@ -572,6 +577,26 @@ public final class LayoutModule {
         if let trigger = takeQueuedTrigger(operation: operation, current: target), recipient == target { post(trigger, pid: recipient?.pid) }
         finishPending()
     }
+    private func prepareInsertion(id: UUID) -> TimeInterval? {
+        lock.lock(); defer { lock.unlock() }
+        guard var job = correction, job.id == id, job.token == generation,
+              !job.applying, !job.early, !job.command, job.candidate.language == .russian,
+              job.plan.permitsInsertion, correctionCancellation() == nil else { return nil }
+        job.inserting = true
+        if !job.plan.released {
+            guard job.plan.release(now: max(ProcessInfo.processInfo.systemUptime, job.plan.deadline)) else { return nil }
+        }
+        correction = job
+        // Release the boundary and any queued input before the synchronous dictionary pass.
+        // Replaying a queued keyDown cancels this job through the inserting flag.
+        if pending {
+            let recipient = eventQueue.target
+            if let trigger = takeQueuedTrigger(operation: operation, current: target), recipient == target { post(trigger, pid: recipient?.pid) }
+            finishPending()
+        }
+        guard !pending, correction?.id == id, correction?.plan.permitsInsertion == true else { return nil }
+        return ProcessInfo.processInfo.systemUptime + LayoutTypoFix.insertionInterval
+    }
     private func decide(id: UUID) {
         lock.lock()
         guard let job = correction, job.id == id, let decisionTable = table else { LayoutDiagnostics.emit(.correctionFailedStale); lock.unlock(); return }
@@ -606,7 +631,10 @@ public final class LayoutModule {
                 return known
             }
         } else { decision = .init() }
-        let typo = !job.early && !job.command && !job.candidate.mixed ? LayoutTypoFix.replacement(job.plan.word, current: job.candidate.language, table: decisionTable, enabled: typoFix, layoutConverted: decision.reason != nil, rule: rule, lexicon: lexicon, deadline: job.plan.deadline) { [self] text, language in
+        let typo = !job.early && !job.command && !job.candidate.mixed ? LayoutTypoFix.replacement(job.plan.word, current: job.candidate.language, table: decisionTable, enabled: typoFix, layoutConverted: decision.reason != nil, prepareInsertion: { [self] in prepareInsertion(id: job.id) }, rule: rule, lexicon: lexicon, deadline: job.plan.deadline, now: { [self] in
+            lock.lock(); defer { lock.unlock() }
+            return correction?.id == job.id ? ProcessInfo.processInfo.systemUptime : .infinity
+        }) { [self] text, language in
             dictionaryKnown(text, language: language)
         } : (strokes: Optional<[LayoutStroke]>.none, rejection: Optional<LayoutLogEvent>.none)
         lock.lock(); defer { lock.unlock() }
@@ -615,7 +643,7 @@ public final class LayoutModule {
         if active.early, !decisionDeadline.start(id: id) { tapShutdown.wake(); return }
         if let reason = correctionCancellation() { cancelPending(reason: reason); return }
         let reason = decision.apply(to: &active.plan, now: ProcessInfo.processInfo.systemUptime)
-        if decision.typo == nil, let fixed = typo.strokes, ProcessInfo.processInfo.systemUptime < active.plan.deadline {
+        if decision.typo == nil, let fixed = typo.strokes, ProcessInfo.processInfo.systemUptime < active.plan.deadline || active.inserting {
             active.plan.fixTypo(with: fixed)
         }
         let isTypo = active.plan.typoWord != nil

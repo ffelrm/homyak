@@ -89,6 +89,34 @@ func layoutPairChecks(table: LayoutTable) throws {
         check(candidate.conversionReason(known: { _, language in language == .russian }) == .knownWord)
     }
     let vocabulary = LayoutVocabulary(defaults: LayoutTokenDefaults())
+    let seedFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: seedFolder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: seedFolder) }
+    let seed = seedFolder.appendingPathComponent("seed.txt")
+    try "не\n".write(to: seed, atomically: true, encoding: .utf8)
+    var seedNow = Date(timeIntervalSince1970: 0)
+    let seeded = LayoutVocabulary(defaults: LayoutTokenDefaults(), now: { seedNow })
+    seeded.importSeed(url: seed)
+    expectEqual(seeded.rule(for: "не")?.source, .dictionary)
+    let yt = try require(table.strokes(for: "yt", in: .english))
+    func ytReason(_ context: LayoutWordContext = .empty) -> LayoutCandidate.ConversionReason? {
+        LayoutDecision.conversion(yt, current: .english, table: table, vocabulary: seeded, previousContext: context) { _, _ in true }.reason
+    }
+    check(ytReason() == .pairList)
+    check(ytReason(.language(.russian)) == .pairList)
+    check(ytReason(.language(.english)) == nil)
+    check(ytReason(.unknown) == nil)
+    seeded.add("не", action: .keep)
+    check(ytReason() == nil, "manual target keep still blocks a pair")
+    seeded.remove("не")
+    _ = seeded.signal("не", action: .keep)
+    seedNow += 601
+    _ = seeded.signal("не", action: .keep)
+    expectEqual(seeded.rule(for: "не")?.source, .learned)
+    check(ytReason() == nil, "learned target keep still blocks a pair")
+    seeded.remove("не")
+    seeded.add("yt", action: .keep)
+    check(ytReason() == nil, "source keep always blocks a pair")
     vocabulary.add("vs", action: .keep)
     let kept = LayoutTokenFixture(table: table, language: .english)
     kept.vocabulary = vocabulary

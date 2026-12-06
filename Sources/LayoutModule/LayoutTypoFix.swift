@@ -2,6 +2,9 @@ import Foundation
 import HomyakCore
 
 public enum LayoutTypoFix {
+    // The full cold dictionary pass measured ~48 ms on the owner's Mac.
+    // This budget is used only after the keyboard has already been released.
+    public static let insertionInterval: TimeInterval = 0.15
     private static let rows: [[UInt16]] = [
         [12, 13, 14, 15, 17, 16, 32, 34, 31, 35, 33, 30],
         [0, 1, 2, 3, 5, 4, 38, 40, 37, 41, 39],
@@ -34,7 +37,7 @@ public enum LayoutTypoFix {
         return LayoutCandidate(original: text.lowercased(), alternate: table.string(strokes, in: current.other).lowercased(), language: current)
     }
     public static func replacement(_ strokes: [LayoutStroke], current: LayoutLanguage, table: LayoutTable, enabled: Bool,
-                                   layoutConverted: Bool = false, rule: LayoutRuleAction? = nil, lexicon: LayoutLexicon = LayoutLexicon(url: nil), deadline: TimeInterval,
+                                   layoutConverted: Bool = false, allowInsertion: Bool = true, prepareInsertion: (() -> TimeInterval?)? = nil, rule: LayoutRuleAction? = nil, lexicon: LayoutLexicon = LayoutLexicon(url: nil), deadline: TimeInterval,
                                    now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
                                    known: (String, LayoutLanguage) -> Bool?) -> (strokes: [LayoutStroke]?, rejection: LayoutLogEvent?) {
         guard !layoutConverted, let candidate = candidate(strokes, current: current, table: table, enabled: enabled, rule: rule), now() < deadline else { return (nil, nil) }
@@ -113,6 +116,36 @@ public enum LayoutTypoFix {
                 guard let best = found.first, best.frequency >= 20 else { continue }
                 guard found.dropFirst().first.map({ $0.frequency <= best.frequency / 10 }) ?? true else { return (nil, .typoAmbiguous) }
                 return now() < deadline ? (best.strokes, nil) : (nil, nil)
+            }
+        }
+        if allowInsertion && !originalKnown && strokes.count >= 4 && strokes.count < 64 && matches.isEmpty {
+            let insertionDeadline: TimeInterval
+            if let prepareInsertion {
+                guard let prepared = prepareInsertion() else { return (nil, nil) }
+                insertionDeadline = prepared
+            } else { insertionDeadline = deadline }
+            let original = table.string(strokes, in: .russian)
+            let letters = Array(candidate.original)
+            var unique: String?
+            for index in 0...letters.count {
+                for letter in "абвгдеёжзийклмнопрстуфхцчшщъыьэюя" {
+                    guard now() < insertionDeadline else { return (nil, nil) }
+                    var variant = letters
+                    variant.insert(letter, at: index)
+                    let text = String(variant)
+                    guard checked.insert(text).inserted, !LayoutTypoTerms.blocks(candidate.original, replacement: text) else { continue }
+                    guard let known = isKnown(text), now() < insertionDeadline else { return (nil, nil) }
+                    if known {
+                        guard unique == nil else { return (nil, .typoAmbiguous) }
+                        unique = text
+                    }
+                }
+            }
+            if let unique {
+                let result = original == original.uppercased() ? unique.uppercased() :
+                    (original.first?.isUppercase == true ? unique.prefix(1).uppercased() + unique.dropFirst() : unique)
+                guard now() < insertionDeadline else { return (nil, nil) }
+                return (table.strokes(for: result, in: .russian), nil)
             }
         }
         if shortUnknown || shortKnown {

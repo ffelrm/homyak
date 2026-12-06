@@ -292,6 +292,15 @@ public struct LayoutTypingState {
             return
         }
         if let fixed = plan.typoWord {
+            if fixed.count != plan.word.count {
+                reset(reason: .correction)
+                guard ![36, 76, 48].contains(plan.boundary.stroke.code) else { return }
+                for stroke in fixed { keyDown(stroke.code, flags: stroke.flags, table: table, language: language) }
+                keyDown(plan.boundary.stroke.code, flags: plan.boundary.stroke.flags, table: table, language: language, literal: plan.boundary.text)
+                let rendered = plan.word.map { LayoutReplayStroke($0, text: table.string([$0], in: language)) }
+                typoUndo = LayoutReplacement(word: plan.word, target: language, trailingSpace: false, tail: [plan.boundary], renderedWord: rendered, undoesTypo: true, wordDeletionCount: fixed.count)
+                return
+            }
             guard ![36, 76, 48].contains(plan.boundary.stroke.code) else { return }
             let start = strokes.count - plan.word.count - 1
             if start >= 0, Array(strokes[start..<(start + plan.word.count)]) == plan.word {

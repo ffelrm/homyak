@@ -5,6 +5,7 @@ import LayoutModule
 func layoutTypoChecks(table: LayoutTable) throws {
     try layoutLexiconChecks(table: table)
     try layoutFrequencyChecks(table: table)
+    try layoutInsertionChecks(table: table)
     try layoutForeignTypoChecks(table: table)
     try layoutDurableTypoUndoChecks(table: table)
     let suite = "HomyakTypoChecks.\(UUID().uuidString)"
@@ -62,6 +63,36 @@ func layoutTypoChecks(table: LayoutTable) throws {
     expectEqual(try result("vty,", language: .english).word, nil)
     expectEqual(try result("менб", rule: .keep).word, nil)
     expectEqual(try result("менб", layoutConverted: true).word, nil)
+    for (input, expected) in [("конкрето", "конкретно"), ("Конкрето", "Конкретно"), ("КОНКРЕТО", "КОНКРЕТНО"), ("Олжно", "Должно"), ("Завтр", "Завтра"), ("ваная", "ванная")] {
+        expectEqual(try result(input, words: [expected.lowercased()]).word, expected)
+    }
+    expectEqual(try result("проверть", words: ["проверить", "проверять"]).word, nil)
+    expectEqual(try result("проверть", words: ["проверить", "проверять"]).rejection, .typoAmbiguous)
+    expectEqual(try result("словарб", words: ["словарь", "словарю"]).word, nil)
+    expectEqual(try result("прощел", words: ["прошел"]).word, "прошел")
+    expectEqual(try result("Прощел", words: ["прошел"]).word, "Прошел")
+    expectEqual(try result("конкрето", words: ["конкрето", "конкретно"]).word, nil)
+    expectEqual(try result("конкрето", words: ["конкретно"], rule: .keep).word, nil)
+    expectEqual(try result("конкрето", words: ["конкретно"], enabled: false).word, nil)
+    expectEqual(try result("сдел", words: ["сделал"]).word, nil)
+    expectEqual(try result(String(repeating: "м", count: 63), words: [String(repeating: "м", count: 64)]).word, String(repeating: "м", count: 64))
+    expectEqual(try result(String(repeating: "м", count: 64), words: [String(repeating: "м", count: 65)]).word, nil)
+    var foundInsertion = false
+    let concrete = try strokes("конкрето")
+    let unavailableInsertion = LayoutTypoFix.replacement(concrete, current: .russian, table: table, enabled: true, deadline: 1, now: { 0 }) { text, _ in
+        if foundInsertion { return nil }
+        if text == "аконкрето" { foundInsertion = true; return true }
+        return false
+    }
+    check(foundInsertion && unavailableInsertion.strokes == nil)
+    var insertionTime: TimeInterval = 0
+    let expiredInsertion = LayoutTypoFix.replacement(concrete, current: .russian, table: table, enabled: true, deadline: 0.04, now: { insertionTime }) { text, _ in
+        if text == "аконкрето" { insertionTime = 0.04; return true }
+        return false
+    }
+    check(insertionTime == 0.04 && expiredInsertion.strokes == nil)
+    let disabledInsertion = LayoutTypoFix.replacement(concrete, current: .russian, table: table, enabled: true, allowInsertion: false, deadline: 1, now: { 0 }) { text, _ in text == "конкретно" }
+    check(disabledInsertion.strokes == nil)
     for word in ["мЕнб", "МЕнБ", "менб1", "/менб", "менб.ру", String(repeating: "м", count: 65)] {
         expectEqual(try result(word).word, nil)
     }
@@ -99,9 +130,9 @@ func layoutTypoChecks(table: LayoutTable) throws {
     let caps = typo.map { LayoutStroke($0.code, capsLock: true) }
     let capsResult = LayoutTypoFix.replacement(caps, current: .russian, table: table, enabled: true, deadline: 1, now: { 0 }) { text, _ in text == "меню" }
     expectEqual(capsResult.strokes.map { table.string($0, in: .russian) }, "МЕНЮ")
-    for word in ["менб", "Менб", "МЕНБ"] {
+    for (word, expected) in [("менб", "меню"), ("Менб", "Меню"), ("МЕНБ", "МЕНЮ"), ("конкрето", "конкретно"), ("Конкрето", "Конкретно"), ("КОНКРЕТО", "КОНКРЕТНО"), ("Олжно", "Должно")] {
         let original = try strokes(word)
-        let fixed = try require(LayoutTypoFix.replacement(original, current: .russian, table: table, enabled: true, deadline: 1, now: { 0 }, known: { text, _ in text == "меню" }).strokes)
+        let fixed = try require(LayoutTypoFix.replacement(original, current: .russian, table: table, enabled: true, deadline: 1, now: { 0 }, known: { text, _ in text == expected.lowercased() }).strokes)
         for boundary in [LayoutStroke(49), LayoutStroke(36), LayoutStroke(48), try require(strokes(",").first)] {
             var state = LayoutTypingState(report: { _ in })
             for key in original { state.keyDown(key.code, flags: key.flags, table: table, language: .russian) }
@@ -111,6 +142,10 @@ func layoutTypoChecks(table: LayoutTable) throws {
             let completed = try require(state.keyDown(boundary.code, flags: boundary.flags, table: table, language: .russian))
             var plan = state.correction(word: completed, boundary: LayoutReplayStroke(boundary, text: table.string([boundary], in: .russian)), now: 0)
             plan.fixTypo(with: fixed)
+            if fixed.count != original.count, [36, 48].contains(boundary.code) {
+                check(plan.typoWord == nil, "missing-letter correction does not change submitted input")
+                continue
+            }
             var visible = word
             var selections = 0
             check(plan.perform(table: table, target: .russian, select: { selections += 1; return false }, send: { item in
