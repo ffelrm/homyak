@@ -45,6 +45,33 @@ func layoutFrequencyChecks(table: LayoutTable) throws {
     expectEqual(try replacement("мю", counts: ["мб": 164], words: ["мю"], rule: .keep).0, nil)
     expectEqual(try replacement("фичк", counts: ["фичу": 443, "фиче": 185], words: alternatives, rule: .keep).0, nil)
     expectEqual(try replacement("мю", counts: ["мб": 164], words: ["мю"], now: { 0.04 }).0, nil)
+    let povtor: Set<String> = ["повторить", "построить"]
+    expectEqual(try replacement("посторить", counts: ["повторить": 104, "построить": 88], words: povtor).0, "повторить")
+    expectEqual(try replacement("Посторить", counts: ["повторить": 104, "построить": 88], words: povtor).0, "Повторить")
+    expectEqual(try replacement("посторить", counts: ["повторить": 20]).0, "повторить")
+    expectEqual(try replacement("посторить", counts: ["повторить": 19], words: povtor).0, nil)
+    expectEqual(try replacement("посторить", counts: ["меню": 500], words: povtor).0, nil)
+    expectEqual(try replacement("посторить", words: povtor).0, nil)
+    let ambiguousDiagonal = try replacement("посторить", counts: ["повторить": 104, "поаторить": 100, "построить": 5000])
+    expectEqual(ambiguousDiagonal.0, nil)
+    expectEqual(ambiguousDiagonal.1, .typoAmbiguous)
+    expectEqual(try replacement("посторить", counts: ["повторить": 1000, "поаторить": 100]).0, "повторить")
+    expectEqual(try replacement("посторить", counts: ["построить": 88], words: povtor).0, "построить")
+    expectEqual(try replacement("получлиось", counts: ["получилось": 183], words: ["получилось"]).0, "получилось")
+    expectEqual(try replacement("Получлиось", counts: ["получилось": 183]).0, "Получилось")
+    expectEqual(try replacement("ПОЛУЧЛИОСЬ", counts: ["получилось": 183]).0, "ПОЛУЧИЛОСЬ")
+    expectEqual(try replacement("вайбокд", counts: ["вайбкод": 7479], words: ["вайбкод"]).0, "вайбкод")
+    expectEqual(try replacement("Вайбокд", counts: ["вайбкод": 7479], words: ["вайбкод"]).0, "Вайбкод")
+    expectEqual(try replacement("срабатывате", counts: ["срабатывает": 73], words: ["срабатывает"]).0, "срабатывает")
+    let ambiguousSwap = try replacement("получлиось", counts: ["получилось": 183, "получлисоь": 150])
+    expectEqual(ambiguousSwap.0, nil)
+    expectEqual(ambiguousSwap.1, .typoAmbiguous)
+    expectEqual(try replacement("приыет", counts: ["привет": 10, "причет": 5000], words: ["привет", "причет"]).0, "привет")
+    expectEqual(try replacement("мержтиь", counts: ["мержить": 500]).0, "мержить")
+    expectEqual(try replacement("мержтиь", counts: ["мертжиь": 500]).0, nil)
+    expectEqual(try replacement("посторить", counts: ["повторить": 104], rule: .keep).0, nil)
+    expectEqual(try replacement("посторить", counts: ["повторить": 104], enabled: false).0, nil)
+    expectEqual(try replacement("посторить", counts: ["повторить": 104], now: { 0.04 }).0, nil)
     for (word, counts, expected) in [
         ("ла", ["да": 100], "да"), ("поо", ["про": 100], "про"),
         ("ла", ["да": 100, "оа": 10], "да"), ("ла", ["да": 100, "оа": 11], nil),
@@ -78,7 +105,7 @@ func layoutFrequencyChecks(table: LayoutTable) throws {
     for (input, output) in [("ha", "рф"), ("yt", "не"), ("yf", "на"), ("bp", "из"), ("rg", "кп"), ("vcr", "мск"), ("cv", "см")] {
         let counts = try lexicon(["ha": 3, "рф": 1403, "не": 3000, "на": 3000, "из": 3000, "кп": 1000, "мск": 1000, "см": 1000])
         let strokes = try require(table.strokes(for: input, in: .english))
-        let pair = ["ha", "bp"].contains(input)
+        let pair = ["ha", "bp", "yt"].contains(input)
         for enabled in [false, true] {
             for context: LayoutWordContext in [.empty, .language(.russian), .language(.english), .unknown] {
                 let result = LayoutDecision.conversion(strokes, current: .english, table: table, previousContext: context, typoFix: enabled, lexicon: counts, deadline: 0.04, now: { 0 }) { _, _ in true }

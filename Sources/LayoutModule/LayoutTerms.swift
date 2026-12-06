@@ -4,7 +4,7 @@ public enum LayoutTerms {
     public static let englishToRussianPairs: [String: String] = [
         "vs": "мы", ",s": "бы", "pf": "за", "bp": "из", "b[": "их",
         ";t": "же", "tot": "еще", "j,": "об", "dc.": "всю", ",fu": "баг",
-        "ye": "ну", "ofc": "щас", "ha": "рф"
+        "ye": "ну", "ofc": "щас", "ha": "рф", "yt": "не"
     ]
     public static let words: Set<String> = [
         "md", "ai",

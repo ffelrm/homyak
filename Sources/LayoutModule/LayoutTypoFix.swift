@@ -8,10 +8,15 @@ public enum LayoutTypoFix {
         [6, 7, 8, 9, 11, 45, 46, 43, 47, 44]
     ]
     public static func neighbors(of code: UInt16, table: LayoutTable) -> [UInt16] {
+        keys(near: code, table: table) { row, index in [(row, index - 1), (row, index + 1)] }
+    }
+    public static func diagonals(of code: UInt16, table: LayoutTable) -> [UInt16] {
+        keys(near: code, table: table) { row, index in [(row - 1, index), (row - 1, index + 1), (row + 1, index - 1), (row + 1, index)] }
+    }
+    private static func keys(near code: UInt16, table: LayoutTable, positions: (Int, Int) -> [(Int, Int)]) -> [UInt16] {
         guard table.sourceIDs[.russian] == LayoutLanguage.russian.rawValue,
               let row = rows.firstIndex(where: { $0.contains(code) }), let index = rows[row].firstIndex(of: code) else { return [] }
-        let positions = [(row, index - 1), (row, index + 1)]
-        return positions.compactMap { row, index in
+        return positions(row, index).compactMap { row, index in
             guard rows.indices.contains(row), rows[row].indices.contains(index) else { return nil }
             let code = rows[row][index]
             return russianLetter(table.string([LayoutStroke(code)], in: .russian)) ? code : nil
@@ -80,6 +85,36 @@ public enum LayoutTypoFix {
             }
         }
         guard now() < deadline else { return (nil, nil) }
+        if !confusion && !shortUnknown && matches.isEmpty {
+            let diagonal = strokes.indices.flatMap { index in
+                diagonals(of: strokes[index].code, table: table).map { code in
+                    var variant = strokes
+                    variant[index] = LayoutStroke(code, shift: strokes[index].shift, capsLock: strokes[index].capsLock)
+                    return variant
+                }
+            }
+            let swapped = strokes.indices.dropLast().compactMap { index -> [LayoutStroke]? in
+                guard strokes[index].code != strokes[index + 1].code else { return nil }
+                var variant = strokes
+                variant[index] = LayoutStroke(strokes[index + 1].code, shift: strokes[index].shift, capsLock: strokes[index].capsLock)
+                variant[index + 1] = LayoutStroke(strokes[index].code, shift: strokes[index + 1].shift, capsLock: strokes[index + 1].capsLock)
+                return variant
+            }
+            for variants in [diagonal, swapped] {
+                var found: [(strokes: [LayoutStroke], frequency: Int)] = []
+                for variant in variants {
+                    guard now() < deadline else { return (nil, nil) }
+                    let text = table.string(variant, in: .russian).lowercased()
+                    guard checked.insert(text).inserted, !LayoutTypoTerms.blocks(candidate.original, replacement: text) else { continue }
+                    let frequency = lexicon.frequency(text, language: .russian)
+                    if frequency > 0 { found.append((variant, frequency)) }
+                }
+                found.sort { $0.frequency > $1.frequency }
+                guard let best = found.first, best.frequency >= 20 else { continue }
+                guard found.dropFirst().first.map({ $0.frequency <= best.frequency / 10 }) ?? true else { return (nil, .typoAmbiguous) }
+                return now() < deadline ? (best.strokes, nil) : (nil, nil)
+            }
+        }
         if shortUnknown || shortKnown {
             matches.sort { $0.frequency > $1.frequency }
             if let best = matches.first, best.frequency >= (shortKnown ? 1000 : 100),
