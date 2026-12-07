@@ -910,13 +910,19 @@ private final class PreviewRequests: @unchecked Sendable {
     private func refresh() {
         let changedTab = displayedTab != model.tab
         displayedTab = model.tab
+        if changedTab { textPreviewContent = nil }
         let previous = changedTab ? Set<String>() : Set(table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].key : nil })
         tabs.selectedTab = model.tab
         let pinnedCount = model.pinnedCount
         tabs.updatePinnedCount(pinnedCount)
         let clips = model.filtered
         let snippets = model.filteredSnippets
-        rows = snippets.isEmpty ? [] : [.heading("Шаблоны")] + snippets.map { .snippet($0) } + (clips.isEmpty ? [] : [.heading("История")])
+        let searching = !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let shown = Set(clips.map(\.id))
+        let pinnedMatches = searching && model.tab == .recent ? model.matchingRecords(in: .pinned).filter { !shown.contains($0.id) } : []
+        rows = snippets.isEmpty ? [] : [.heading("Шаблоны")] + snippets.map { .snippet($0) }
+        if !pinnedMatches.isEmpty { rows += [.heading("Закреплённые")] + pinnedMatches.map { .clip($0) } }
+        if !rows.isEmpty, !clips.isEmpty { rows.append(.heading("История")) }
         rows += clips.map { .clip($0) }
         refreshing = true
         table.reloadData()
@@ -925,10 +931,9 @@ private final class PreviewRequests: @unchecked Sendable {
         else if let first = rows.indices.first(where: { rows[$0].selectable }) { table.selectRowIndexes(IndexSet(integer: first), byExtendingSelection: false) }
         refreshing = false
         if changedTab, let first = rows.indices.first(where: { rows[$0].selectable }) { table.scrollRowToVisible(first) }
-        let searching = !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let otherCount = searching ? model.matchingRecords(in: model.tab.other).count : 0
+        let otherCount = searching && model.tab == .pinned ? model.matchingRecords(in: .recent).count : 0
         otherTabResult.isHidden = otherCount == 0
-        otherTabResult.title = "Найдено в «\(model.tab == .recent ? "Закреплённых" : "Недавних")»: \(otherCount)"
+        otherTabResult.title = "Найдено в «Недавних»: \(otherCount)"
         listBottom.constant = otherCount == 0 ? -4 : -32
         empty.stringValue = searching ? "Ничего не найдено" : (model.tab == .recent ? "История пуста" : "Нет закреплённых записей")
         empty.isHidden = rows.contains { $0.selectable }

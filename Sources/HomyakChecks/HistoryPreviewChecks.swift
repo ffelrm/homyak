@@ -112,7 +112,7 @@ import ClipboardModule
     try checkTop()
     expectEqual(try preview().string, "func greeting() {\n" + String(repeating: "    print(1)\n", count: 250) + "}\n" + tail)
     _ = try scrollToEnd()
-    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    table.selectRowIndexes(IndexSet(integer: try require((0..<table.numberOfRows).first { table.delegate?.tableView?(table, shouldSelectRow: $0) ?? true })), byExtendingSelection: false)
     try checkTop()
     rendering.select(ids: [plain, wide])
     try checkTop()

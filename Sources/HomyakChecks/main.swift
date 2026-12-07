@@ -58,6 +58,7 @@ MainActor.assumeIsolated {
         "--settings-selection-checks": [("settings selection", settingsSelectionChecks), ("settings review", settingsReviewChecks)],
         "--settings-frame-checks": [("settings frames", settingsFrameChecks)],
         "--lifecycle-checks": [("lifecycle", lifecycleChecks)],
+        "--history-search-checks": [("history tabs", historyTabChecks), ("history preview", historyPreviewChecks)],
         "--clipboard-snippet-checks": [("hotkeys", reviewHotkeyRegressions), ("snippet conflicts", reviewSnippetSaveConflicts), ("snippets", snippetChecks)]
     ]
     if let flag = CommandLine.arguments.dropFirst().first, let suites = focusedSuites[flag] {
