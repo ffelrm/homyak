@@ -147,6 +147,31 @@ func layoutFrequencyChecks(table: LayoutTable) throws {
             }
         }
     }
+    let opening = try lexicon(["да": 2024, "lf": 6, "на": 7413, "вы": 1149, "ds": 24, "не": 87033, "ру": 237, "рук": 107, "руки": 140])
+    let system: (String, LayoutLanguage) -> Bool = { text, language in
+        language == .english ? ["he", "her", "herb"].contains(text) : ["да", "на", "вы", "не", "ру", "рук", "руки"].contains(text)
+    }
+    let openingKnown: (String, LayoutLanguage) -> Bool = { text, language in
+        opening.contains(text, language: language) || system(text, language) || (language == .english && text.count == 2 && text.first?.isUppercase == true)
+    }
+    for (input, expected) in [("Lf", true), ("lf", true), ("Yf", true), ("Ds", true), ("LF", false), ("DS", false), ("He", false), ("he", false), ("Her", false), ("herb", false)] {
+        let strokes = try require(table.strokes(for: input, in: .english))
+        for context: LayoutWordContext in [.empty, .language(.english), .unknown] {
+            let result = LayoutDecision.conversion(strokes, current: .english, table: table, previousContext: context, lexicon: opening, systemKnown: system, known: openingKnown)
+            check((result.reason == .knownWord) == (expected && context == .empty), "\(input) at \(context)")
+        }
+        check(LayoutDecision.conversion(strokes, current: .english, table: table, previousContext: .empty, lexicon: opening, known: openingKnown).reason == nil, "\(input) without a system dictionary")
+    }
+    let rare = try lexicon(["да": 99])
+    check(LayoutDecision.conversion(try require(table.strokes(for: "Lf", in: .english)), current: .english, table: table, previousContext: .empty, lexicon: rare, systemKnown: system, known: openingKnown).reason == nil)
+    for (input, output) in [("Lf yt ", "Да не "), ("Lf, ", "Да, "), ("lf ", "да "), ("He ", "He "), ("DS ", "DS ")] {
+        let typed = LayoutTokenFixture(table: table, language: .english)
+        typed.lexicon = opening
+        typed.systemKnown = system
+        typed.known = openingKnown
+        try typed.type(input)
+        expectEqual(typed.text, output)
+    }
     let ru = LayoutDecision.conversion(try require(table.strokes(for: "ru", in: .english)), current: .english, table: table, lexicon: try lexicon(["ru": 1313, "кг": 20])) { _, _ in true }
     check(ru.reason == nil)
     var englishContext = LayoutTypingState()
