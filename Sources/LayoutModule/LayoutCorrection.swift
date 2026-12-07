@@ -29,6 +29,10 @@ public struct LayoutCandidate {
         guard mixed, LayoutDecision.allowed(auto: auto, excluded: excluded, secure: secure), (rule ?? vocabulary?.action(for: original)) != .keep else { return false }
         return dictionaryKnown(alternate, language: language.other) { known($0, $1) == true }
     }
+    static func gluedCapital(_ text: String) -> Bool {
+        guard let first = text.unicodeScalars.first, ">:~".unicodeScalars.contains(first) else { return false }
+        return text.unicodeScalars.dropFirst().contains { (0x61...0x7A).contains($0.value) }
+    }
     public static let singleLetterWords: [LayoutLanguage: Set<String>] = [.russian: ["а", "в", "и", "к", "о", "с", "у", "я"], .english: ["a", "i"]]
     public func shouldConvert(rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, known: (String, LayoutLanguage) -> Bool) -> Bool {
         conversionReason(rule: rule, vocabulary: vocabulary, previousContext: previousContext, known: known) != nil
@@ -54,7 +58,7 @@ public struct LayoutCandidate {
             let listedPair = LayoutTerms.englishToRussianPairs[original.lowercased()] == alternate.lowercased()
             let targetRule = vocabulary?.rule(for: alternate)
             guard targetRule == nil || (listedPair && targetRule?.source == .dictionary) else { return Conversion() }
-            let pair = listedPair && isKnown(alternate, language.other)
+            let pair = (listedPair || Self.gluedCapital(original)) && isKnown(alternate, language.other)
             let frequency = lexicon.frequency(alternate, language: .russian)
             let frequent = frequency >= 100 && max(lexicon.frequency(original, language: .english), 1) <= frequency / 20
             guard pair || frequent else { return Conversion() }

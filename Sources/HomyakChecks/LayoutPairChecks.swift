@@ -88,6 +88,30 @@ func layoutPairChecks(table: LayoutTable) throws {
         check(candidate.conversionReason(known: { _, language in language == .english }) == nil)
         check(candidate.conversionReason(known: { _, language in language == .russian }) == .knownWord)
     }
+    for (original, alternate) in [(">km", "Юль"), (">k.", "Юлю"), (":t", "Же")] {
+        let glued = LayoutTokenFixture(table: table, language: .english)
+        glued.known = { text, language in language == .english || text == alternate.lowercased() }
+        try glued.type(original + " ")
+        expectEqual(glued.text, alternate + " ")
+        check(glued.reason == .pairList, original)
+        let strokes = try require(table.strokes(for: original, in: .english))
+        func reason(_ context: LayoutWordContext, known: (String, LayoutLanguage) -> Bool = { _, _ in true }) -> LayoutCandidate.ConversionReason? {
+            LayoutDecision.conversion(strokes, current: .english, table: table, previousContext: context, known: known).reason
+        }
+        check(reason(.empty) == .pairList, original)
+        check(reason(.language(.russian)) == .pairList, original)
+        check(reason(.language(.english)) == nil, original)
+        check(reason(.unknown) == nil, original)
+        check(reason(.empty) { _, language in language == .english } == nil, original)
+    }
+    for (original, capitalized) in [("<a", "Бф"), ("{n", "Хт"), (">km", "Юль")] {
+        let strokes = try require(table.strokes(for: original, in: .english))
+        check(LayoutDecision.conversion(strokes, current: .english, table: table) { text, language in language == .english || text == capitalized }.reason == nil, original)
+    }
+    for word in ["[the", "'the", ".km", ",in", "km", ">", ">1", "<s", "<br", "{p", "{b"] {
+        guard let strokes = try? table.strokes(for: word, in: .english) else { continue }
+        check(LayoutDecision.conversion(strokes, current: .english, table: table) { _, _ in true }.reason == nil, word)
+    }
     let vocabulary = LayoutVocabulary(defaults: LayoutTokenDefaults())
     let seedFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: seedFolder, withIntermediateDirectories: true)
