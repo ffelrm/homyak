@@ -5,13 +5,14 @@ import HomyakSettingsUI
 import Darwin
 
 private enum SettingsFrameError: Error, CustomStringConvertible {
-    case invalidArguments, bitmap, topicMissing(String), popoverMissing(String), captureFailed(String), nativeDimensions([Int], [Int]), serialization(String)
+    case invalidArguments, bitmap, topicMissing(String), focusUnavailable(String), popoverMissing(String), captureFailed(String), nativeDimensions([Int], [Int]), serialization(String)
 
     var description: String {
         switch self {
-        case .invalidArguments: return "usage: --render-settings-frames <directory> --appearance light|dark [--topic id]"
+        case .invalidArguments: return "usage: --render-settings-frames <directory> --appearance light|dark [--topic id | --focus id]"
         case .bitmap: return "cannot create the 2x settings bitmap"
         case .topicMissing(let id): return "no settings help button with identifier settingsHelp.\(id)"
+        case .focusUnavailable(let id): return "settingsHelp.\(id) did not become the real first responder"
         case .popoverMissing(let id): return "settingsHelp.\(id) did not open a visible native popover window"
         case .captureFailed(let message): return "native window capture failed: \(message)"
         case .nativeDimensions(let actual, let expected): return "native group capture has pixels \(actual), expected \(expected) at 2x; no resampling was applied"
@@ -59,6 +60,7 @@ private final class SettingsFrameDefaults: UserDefaults {
         let directory = URL(fileURLWithPath: arguments[1], isDirectory: true)
         var theme: String?
         var topic: String?
+        var focus: String?
         var index = 2
         while index < arguments.count {
             guard index + 1 < arguments.count else { throw SettingsFrameError.invalidArguments }
@@ -71,14 +73,18 @@ private final class SettingsFrameDefaults: UserDefaults {
                 guard topic == nil, !value.isEmpty,
                       value.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 95].contains($0) }) else { throw SettingsFrameError.invalidArguments }
                 topic = value
+            case "--focus":
+                guard focus == nil, !value.isEmpty,
+                      value.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 95].contains($0) }) else { throw SettingsFrameError.invalidArguments }
+                focus = value
             default: throw SettingsFrameError.invalidArguments
             }
             index += 2
         }
-        guard let theme, let appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua) else { throw SettingsFrameError.invalidArguments }
-        // Serialize the entire topic fixture, including its AppKit window setup.
+        guard topic == nil || focus == nil, let theme, let appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua) else { throw SettingsFrameError.invalidArguments }
+        // Serialize the entire native fixture, including its AppKit window setup.
         // All processes use the same inode; never unlink this lock file.
-        let captureLock = try topic.map { _ in try acquireCaptureLock() }
+        let captureLock = try (topic ?? focus).map { _ in try acquireCaptureLock() }
         defer { if let captureLock { Darwin.close(captureLock) } }
         NSApp.setActivationPolicy(.accessory)
         NSApp.appearance = appearance
@@ -134,7 +140,7 @@ private final class SettingsFrameDefaults: UserDefaults {
             let pixels = try captureView(captured, to: directory.appendingPathComponent(name + ".png"))
             record(name, captured: captured, mode: "offscreen-appkit", pixels: pixels)
         }
-        if let topic {
+        if let topic = topic ?? focus {
             var button: NSButton?
             for section in SettingsView.sections {
                 view.selectSection(section.0)
@@ -167,34 +173,45 @@ private final class SettingsFrameDefaults: UserDefaults {
             window.orderFrontRegardless()
             backdrop.order(.below, relativeTo: window.windowNumber)
             settle(view)
-            let priorWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
-            button.performClick(nil)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-            guard let popover = NSApp.windows.first(where: { !priorWindows.contains(ObjectIdentifier($0)) && $0.isVisible && $0.contentView != nil }) else {
-                throw SettingsFrameError.popoverMissing(topic)
+            if focus != nil {
+                guard window.makeFirstResponder(button), window.firstResponder === button else { throw SettingsFrameError.focusUnavailable(topic) }
+                settle(view)
+                let name = "focus-" + topic
+                let frame = window.frame
+                let image = try captureNativeGroup(window, frame: frame, to: directory.appendingPathComponent(name + ".png"))
+                guard window.frame == frame, window.firstResponder === button else { throw SettingsFrameError.captureFailed("focus or native window changed during capture") }
+                record(name, captured: window.contentView?.superview ?? view, mode: "native-window-focus", pixels: [image.pixelsWide, image.pixelsHigh], screenFrame: frame)
+                geometry[name]?["firstResponderID"] = button.identifier?.rawValue ?? ""
+            } else {
+                let priorWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
+                button.performClick(nil)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+                guard let popover = NSApp.windows.first(where: { !priorWindows.contains(ObjectIdentifier($0)) && $0.isVisible && $0.contentView != nil }) else {
+                    throw SettingsFrameError.popoverMissing(topic)
+                }
+                defer { popover.orderOut(nil) }
+                backdrop.setFrame(window.frame.union(popover.frame).insetBy(dx: -48, dy: -48), display: true)
+                backdrop.order(.below, relativeTo: window.windowNumber)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                let settingsFrame = window.frame, popoverFrame = popover.frame
+                let groupFrame = settingsFrame.union(popoverFrame)
+                let popupView = popover.contentView?.superview ?? popover.contentView!
+                let contextName = "context-" + topic
+                // screencapture includes attached popover windows in the parent's group.
+                // Capture this group exactly once; derive the child image only by cropping.
+                let group = try captureNativeGroup(window, frame: groupFrame, to: directory.appendingPathComponent(contextName + ".png"))
+                guard window.frame == settingsFrame, popover.frame == popoverFrame else { throw SettingsFrameError.captureFailed("native group moved during capture") }
+                let contextPixels = [group.pixelsWide, group.pixelsHigh]
+                record(contextName, captured: window.contentView?.superview ?? view, mode: "native-window-group", pixels: contextPixels, screenFrame: groupFrame, additional: [popupView])
+                geometry[contextName]?["groupFrame"] = [groupFrame.minX, groupFrame.minY, groupFrame.width, groupFrame.height]
+                geometry[contextName]?["popoverFrame"] = [popoverFrame.minX, popoverFrame.minY, popoverFrame.width, popoverFrame.height]
+                let name = "help-" + topic
+                let pixels = try cropPopover(group, frame: popoverFrame, in: groupFrame, to: directory.appendingPathComponent(name + ".png"))
+                record(name, captured: popupView, mode: "native-window-crop", pixels: pixels, screenFrame: popoverFrame)
             }
-            defer { popover.orderOut(nil) }
-            backdrop.setFrame(window.frame.union(popover.frame).insetBy(dx: -48, dy: -48), display: true)
-            backdrop.order(.below, relativeTo: window.windowNumber)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-            let settingsFrame = window.frame, popoverFrame = popover.frame
-            let groupFrame = settingsFrame.union(popoverFrame)
-            let popupView = popover.contentView?.superview ?? popover.contentView!
-            let contextName = "context-" + topic
-            // screencapture includes attached popover windows in the parent's group.
-            // Capture this group exactly once; derive the child image only by cropping.
-            let group = try captureNativeGroup(window, frame: groupFrame, to: directory.appendingPathComponent(contextName + ".png"))
-            guard window.frame == settingsFrame, popover.frame == popoverFrame else { throw SettingsFrameError.captureFailed("native group moved during capture") }
-            let contextPixels = [group.pixelsWide, group.pixelsHigh]
-            record(contextName, captured: window.contentView?.superview ?? view, mode: "native-window-group", pixels: contextPixels, screenFrame: groupFrame, additional: [popupView])
-            geometry[contextName]?["groupFrame"] = [groupFrame.minX, groupFrame.minY, groupFrame.width, groupFrame.height]
-            geometry[contextName]?["popoverFrame"] = [popoverFrame.minX, popoverFrame.minY, popoverFrame.width, popoverFrame.height]
-            let name = "help-" + topic
-            let pixels = try cropPopover(group, frame: popoverFrame, in: groupFrame, to: directory.appendingPathComponent(name + ".png"))
-            record(name, captured: popupView, mode: "native-window-crop", pixels: pixels, screenFrame: popoverFrame)
         }
         for (name, value) in [("texts.json", texts as Any), ("geometry.json", geometry as Any),
-                              ("manifest.json", ["appearance": theme, "scale": 2, "fixture": "isolated-settings", "topic": topic ?? ""] as [String: Any])] {
+                              ("manifest.json", ["appearance": theme, "scale": 2, "fixture": "isolated-settings", "topic": topic ?? "", "focus": focus ?? ""] as [String: Any])] {
             try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]).write(to: directory.appendingPathComponent(name), options: .atomic)
         }
     }
