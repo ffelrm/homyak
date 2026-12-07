@@ -105,11 +105,10 @@ func layoutFrequencyChecks(table: LayoutTable) throws {
     for (input, output) in [("ha", "рф"), ("yt", "не"), ("yf", "на"), ("bp", "из"), ("rg", "кп"), ("vcr", "мск"), ("cv", "см")] {
         let counts = try lexicon(["ha": 3, "рф": 1403, "не": 3000, "на": 3000, "из": 3000, "кп": 1000, "мск": 1000, "см": 1000])
         let strokes = try require(table.strokes(for: input, in: .english))
-        let pair = ["ha", "bp", "yt"].contains(input)
         for enabled in [false, true] {
             for context: LayoutWordContext in [.empty, .language(.russian), .language(.english), .unknown] {
                 let result = LayoutDecision.conversion(strokes, current: .english, table: table, previousContext: context, typoFix: enabled, lexicon: counts, deadline: 0.04, now: { 0 }) { _, _ in true }
-                expectEqual(result.reason != nil, context == .language(.russian) || (pair && context == .empty))
+                expectEqual(result.reason != nil, [.empty, .language(.russian)].contains(context))
                 check(result.typo == nil)
                 if result.reason != nil { expectEqual(table.string(strokes, in: .russian), output) }
             }
@@ -125,10 +124,10 @@ func layoutFrequencyChecks(table: LayoutTable) throws {
     let cvWord = try require(table.strokes(for: "cv", in: .english))
     let lexiconOnlyRussian = LayoutDecision.conversion(cvWord, current: .english, table: table, previousContext: .language(.russian), lexicon: try lexicon(["cv": 3, "см": 1403])) { _, language in language == .english }
     expectEqual(lexiconOnlyRussian.reason, .knownWord)
-    for (counts, expected) in [(["см": 100], true), (["см": 99], false), (["cv": 5, "см": 100], true), (["cv": 6, "см": 100], false), (["cv": Int.max, "см": Int.max], false), ([:], false)] {
-        for context: LayoutWordContext in [.language(.russian), .empty] {
+    for (counts, expected) in [(["см": 20], true), (["см": 19], false), (["cv": 2, "см": 20], true), (["cv": 3, "см": 20], false), (["cv": Int.max, "см": Int.max], false), ([:], false)] {
+        for context: LayoutWordContext in [.language(.russian), .empty, .language(.english), .unknown] {
             let result = LayoutDecision.conversion(cvWord, current: .english, table: table, previousContext: context, lexicon: try lexicon(counts)) { _, _ in true }
-            expectEqual(result.reason != nil, expected && context == .language(.russian))
+            expectEqual(result.reason != nil, expected && [.language(.russian), .empty].contains(context))
         }
     }
     let ha = try require(table.strokes(for: "ha", in: .english))
@@ -142,32 +141,32 @@ func layoutFrequencyChecks(table: LayoutTable) throws {
                 let result = LayoutDecision.conversion(strokes, current: .english, table: table, previousContext: context, typoFix: enabled, lexicon: english, deadline: 0.04, now: { 0 }) { text, language in
                     language == .english ? ["he", "her", "herb"].contains(text) : english.contains(text, language: language)
                 }
-                check(result.reason == nil)
+                check(result.reason == (context == .empty ? .knownWord : nil), "\(input) at \(context)")
                 check(result.typo == nil)
             }
         }
     }
-    let opening = try lexicon(["да": 2024, "lf": 6, "на": 7413, "вы": 1149, "ds": 24, "не": 87033, "ру": 237, "рук": 107, "руки": 140])
-    let system: (String, LayoutLanguage) -> Bool = { text, language in
-        language == .english ? ["he", "her", "herb"].contains(text) : ["да", "на", "вы", "не", "ру", "рук", "руки"].contains(text)
-    }
+    let opening = try lexicon(["да": 2024, "lf": 6, "на": 7413, "вы": 1149, "ds": 24, "не": 87033, "my": 50])
     let openingKnown: (String, LayoutLanguage) -> Bool = { text, language in
-        opening.contains(text, language: language) || system(text, language) || (language == .english && text.count == 2 && text.first?.isUppercase == true)
+        opening.contains(text, language: language) || (language == .english && text.count == 2 && text.first?.isUppercase == true)
     }
-    for (input, expected) in [("Lf", true), ("lf", true), ("Yf", true), ("Ds", true), ("LF", false), ("DS", false), ("He", false), ("he", false), ("Her", false), ("herb", false)] {
+    for input in ["Lf", "lf", "Yf", "Ds", "LF", "DS"] {
         let strokes = try require(table.strokes(for: input, in: .english))
-        for context: LayoutWordContext in [.empty, .language(.english), .unknown] {
-            let result = LayoutDecision.conversion(strokes, current: .english, table: table, previousContext: context, lexicon: opening, systemKnown: system, known: openingKnown)
-            check((result.reason == .knownWord) == (expected && context == .empty), "\(input) at \(context)")
+        for context: LayoutWordContext in [.empty, .language(.russian), .language(.english), .unknown] {
+            let result = LayoutDecision.conversion(strokes, current: .english, table: table, previousContext: context, lexicon: opening, known: openingKnown)
+            check((result.reason == .knownWord) == [.empty, .language(.russian)].contains(context), "\(input) at \(context)")
         }
-        check(LayoutDecision.conversion(strokes, current: .english, table: table, previousContext: .empty, lexicon: opening, known: openingKnown).reason == nil, "\(input) without a system dictionary")
     }
-    let rare = try lexicon(["да": 99])
-    check(LayoutDecision.conversion(try require(table.strokes(for: "Lf", in: .english)), current: .english, table: table, previousContext: .empty, lexicon: rare, systemKnown: system, known: openingKnown).reason == nil)
-    for (input, output) in [("Lf yt ", "Да не "), ("Lf, ", "Да, "), ("lf ", "да "), ("He ", "He "), ("DS ", "DS ")] {
+    for (counts, expected) in [(["да": 19], false), (["да": 20], true), (["да": 100, "lf": 10], true), (["да": 100, "lf": 11], false)] {
+        let counted = try lexicon(counts)
+        let result = LayoutDecision.conversion(try require(table.strokes(for: "Lf", in: .english)), current: .english, table: table, previousContext: .empty, lexicon: counted) { text, language in
+            counted.contains(text, language: language) || (language == .english && text == "Lf")
+        }
+        check((result.reason == .knownWord) == expected, "\(counts)")
+    }
+    for (input, output) in [("Lf yt ", "Да не "), ("Lf, ", "Да, "), ("lf ", "да "), ("my lf ", "my lf ")] {
         let typed = LayoutTokenFixture(table: table, language: .english)
         typed.lexicon = opening
-        typed.systemKnown = system
         typed.known = openingKnown
         try typed.type(input)
         expectEqual(typed.text, output)

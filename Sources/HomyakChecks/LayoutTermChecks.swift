@@ -23,7 +23,6 @@ final class LayoutTokenFixture {
     var vocabulary: LayoutVocabulary?
     var learning: LayoutLearning?
     var known: (String, LayoutLanguage) -> Bool = { _, _ in false }
-    var systemKnown: ((String, LayoutLanguage) -> Bool)?
     var lexicon = LayoutLexicon(url: nil)
     var reason: LayoutCandidate.ConversionReason?
     var earlyEnabled = false
@@ -66,7 +65,7 @@ final class LayoutTokenFixture {
         let rule = vocabulary?.action(for: key)
         guard let candidate = LayoutDecision.candidate(word, current: source, table: table, rule: rule) ?? LayoutDecision.punctuatedCandidate(word, current: source, table: table) else { return }
         var plan = state.correction(word: word, boundary: LayoutReplayStroke(stroke, text: table.string([stroke], in: source)), now: 0)
-        let decision = LayoutDecision.conversion(word, current: source, table: table, rule: rule, vocabulary: vocabulary, previousContext: state.previousWordContext(before: plan), lexicon: lexicon, systemKnown: systemKnown, known: known)
+        let decision = LayoutDecision.conversion(word, current: source, table: table, rule: rule, vocabulary: vocabulary, previousContext: state.previousWordContext(before: plan), lexicon: lexicon, known: known)
         reason = decision.reason
         plan.preserveWordSuffix(decision.suffix)
         guard reason != nil else { return }

@@ -625,10 +625,7 @@ public final class LayoutModule {
             }
             decision = .init(allowed ? .knownWord : nil)
         } else if auto && (dictionaries.count == 2 || rule == .convert || job.command) {
-            decision = job.command ? .init(rule == .keep ? nil : .knownWord) : LayoutDecision.conversion(job.plan.word, current: job.candidate.language, table: decisionTable, rule: rule, vocabulary: settings.layoutVocabulary, previousContext: previousContext, typoFix: typoFix, lexicon: lexicon, deadline: job.plan.deadline, systemKnown: { [self] text, language in
-                guard let dictionary = dictionaries[language] else { return true }
-                return NSSpellChecker.shared.checkSpelling(of: text, startingAt: 0, language: dictionary, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
-            }) { [self] text, language in
+            decision = job.command ? .init(rule == .keep ? nil : .knownWord) : LayoutDecision.conversion(job.plan.word, current: job.candidate.language, table: decisionTable, rule: rule, vocabulary: settings.layoutVocabulary, previousContext: previousContext, typoFix: typoFix, lexicon: lexicon, deadline: job.plan.deadline) { [self] text, language in
                 let known = dictionaryKnown(text, language: language) ?? false
                 answers[language] = known
                 return known

@@ -17,7 +17,6 @@ public struct LayoutCandidate {
     public let language: LayoutLanguage
     public var mixed = false
     public var titleCase = false
-    public var uppercase = false
     public static func isTitleCase(_ text: String) -> Bool {
         text.first?.isUppercase == true && text.dropFirst().contains(where: { $0.isLowercase }) && text.dropFirst().allSatisfy { !$0.isUppercase }
     }
@@ -45,7 +44,7 @@ public struct LayoutCandidate {
     public func conversionReason(rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, known: (String, LayoutLanguage) -> Bool) -> ConversionReason? {
         conversion(rule: rule, vocabulary: vocabulary, previousContext: previousContext, known: known).reason
     }
-    public func conversion(rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, lexicon: LayoutLexicon = LayoutLexicon(url: nil), systemKnown: ((String, LayoutLanguage) -> Bool)? = nil, known: (String, LayoutLanguage) -> Bool) -> Conversion {
+    public func conversion(rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, lexicon: LayoutLexicon = LayoutLexicon(url: nil), known: (String, LayoutLanguage) -> Bool) -> Conversion {
         if mixed { return Conversion(mixedConversion(rule: rule, vocabulary: vocabulary, known: known) ? .knownWord : nil) }
         if let rule = rule ?? vocabulary?.action(for: original) { return Conversion(rule == .convert ? .knownWord : nil) }
         let digits = (original + alternate).utf8.contains { (48...57).contains($0) }
@@ -65,10 +64,9 @@ public struct LayoutCandidate {
             guard targetRule == nil || (listedPair && targetRule?.source == .dictionary) else { return Conversion() }
             let pair = (listedPair || Self.gluedCapital(original)) && isKnown(alternate, language.other)
             let frequency = lexicon.frequency(alternate, language: .russian)
-            let frequent = frequency >= 100 && max(lexicon.frequency(original, language: .english), 1) <= frequency / 20
+            let frequent = frequency >= 20 && max(lexicon.frequency(original, language: .english), 1) <= frequency / 10
             guard pair || frequent else { return Conversion() }
-            let opening = !pair && previousContext == .empty && !uppercase && systemKnown.map { !$0(original.lowercased(), language) } == true
-            guard pair ? previousContext.permitsPairConversion : (previousContext == .language(.russian) || opening) else {
+            guard previousContext.permitsPairConversion else {
                 return Conversion(rejection: previousContext == .language(.english) ? .pairListPreviousEnglish : .pairListUnknownContext)
             }
             return Conversion(pair ? .pairList : .knownWord)

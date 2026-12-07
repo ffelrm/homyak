@@ -261,11 +261,11 @@ public enum LayoutDecision {
             return reason
         }
     }
-    public static func conversion(_ strokes: [LayoutStroke], current: LayoutLanguage, table: LayoutTable, rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, typoFix: Bool = false, lexicon: LayoutLexicon = LayoutLexicon(url: nil), deadline: TimeInterval = 0, now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, systemKnown: ((String, LayoutLanguage) -> Bool)? = nil, known: (String, LayoutLanguage) -> Bool) -> Result {
+    public static func conversion(_ strokes: [LayoutStroke], current: LayoutLanguage, table: LayoutTable, rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, typoFix: Bool = false, lexicon: LayoutLexicon = LayoutLexicon(url: nil), deadline: TimeInterval = 0, now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, known: (String, LayoutLanguage) -> Bool) -> Result {
         guard let candidate = candidate(strokes, current: current, table: table, rule: rule) else {
-            return punctuatedConversion(strokes, current: current, table: table, rule: rule, vocabulary: vocabulary, previousContext: previousContext, lexicon: lexicon, systemKnown: systemKnown, known: known)
+            return punctuatedConversion(strokes, current: current, table: table, rule: rule, vocabulary: vocabulary, previousContext: previousContext, lexicon: lexicon, known: known)
         }
-        let decision = candidate.conversion(rule: rule, vocabulary: vocabulary, previousContext: previousContext, lexicon: lexicon, systemKnown: systemKnown, known: known)
+        let decision = candidate.conversion(rule: rule, vocabulary: vocabulary, previousContext: previousContext, lexicon: lexicon, known: known)
         let reason = decision.reason
         if current == .russian, typoFix, reason == .knownWord, rule == nil, vocabulary?.action(for: candidate.original) == nil,
            lexicon.frequency(candidate.alternate, language: .english) == 0,
@@ -285,7 +285,7 @@ public enum LayoutDecision {
         let suffix = Array(strokes.reversed().prefix { [",", "."].contains(table.string([$0], in: current)) }.reversed())
         guard !suffix.isEmpty, suffix.count < strokes.count, !candidate.dictionaryKnown(candidate.original, language: current, known: known),
               let prefix = self.candidate(Array(strokes.dropLast(suffix.count)), current: current, table: table) else { return Result(reason, rejection: typoRejection ?? decision.rejection) }
-        let prefixDecision = prefix.conversion(vocabulary: vocabulary, previousContext: previousContext, lexicon: lexicon, systemKnown: systemKnown, known: known)
+        let prefixDecision = prefix.conversion(vocabulary: vocabulary, previousContext: previousContext, lexicon: lexicon, known: known)
         guard let prefixReason = prefixDecision.reason, prefixReason != .letters else {
             return Result(reason, rejection: reason == nil ? (typoRejection ?? prefixDecision.rejection ?? decision.rejection) : nil)
         }
@@ -298,13 +298,13 @@ public enum LayoutDecision {
         guard suffix > 0, word.count - suffix >= 2 else { return nil }
         return candidate(Array(word.dropLast(suffix)), current: current, table: table)
     }
-    private static func punctuatedConversion(_ strokes: [LayoutStroke], current: LayoutLanguage, table: LayoutTable, rule: LayoutRuleAction?, vocabulary: LayoutVocabulary?, previousContext: LayoutWordContext, lexicon: LayoutLexicon, systemKnown: ((String, LayoutLanguage) -> Bool)?, known: (String, LayoutLanguage) -> Bool) -> Result {
+    private static func punctuatedConversion(_ strokes: [LayoutStroke], current: LayoutLanguage, table: LayoutTable, rule: LayoutRuleAction?, vocabulary: LayoutVocabulary?, previousContext: LayoutWordContext, lexicon: LayoutLexicon, known: (String, LayoutLanguage) -> Bool) -> Result {
         guard rule != .keep, let prefix = punctuatedCandidate(strokes, current: current, table: table) else { return Result() }
         let typed = table.string(wordStrokes(strokes, table: table), in: current)
         let whole = LayoutCandidate(original: typed.lowercased(), alternate: prefix.alternate, language: current, titleCase: LayoutCandidate.isTitleCase(typed))
         guard vocabulary?.action(for: whole.original) == nil, !LayoutTerms.contains(whole.original, language: current),
               !whole.dictionaryKnown(whole.original, language: current, known: known) else { return Result() }
-        let decision = prefix.conversion(rule: rule, vocabulary: vocabulary, previousContext: previousContext, lexicon: lexicon, systemKnown: systemKnown, known: known)
+        let decision = prefix.conversion(rule: rule, vocabulary: vocabulary, previousContext: previousContext, lexicon: lexicon, known: known)
         guard decision.reason == .knownWord, prefix.alternate.count >= 3 || lexicon.frequency(prefix.alternate, language: .english) >= 100 else {
             return Result(rejection: decision.rejection)
         }
@@ -334,8 +334,7 @@ public enum LayoutDecision {
                   eligible(alternate, strokes: word, language: current.other, table: table, allowMixedCase: rule != nil),
                   alternate.unicodeScalars.allSatisfy({ CharacterSet.letters.contains($0) || (48...57).contains($0.value) }) else { return nil }
         }
-        return LayoutCandidate(original: original.lowercased(), alternate: alternate.lowercased(), language: current, titleCase: LayoutCandidate.isTitleCase(original) || LayoutCandidate.capitalName(original, alternate: alternate),
-                               uppercase: original != original.lowercased() && original == original.uppercased())
+        return LayoutCandidate(original: original.lowercased(), alternate: alternate.lowercased(), language: current, titleCase: LayoutCandidate.isTitleCase(original) || LayoutCandidate.capitalName(original, alternate: alternate))
     }
     private static func eligible(_ word: String, strokes: [LayoutStroke], language: LayoutLanguage, table: LayoutTable, allowMixedCase: Bool = false) -> Bool {
         if word.count == 1 { return word.unicodeScalars.allSatisfy { CharacterSet.letters.contains($0) } }
