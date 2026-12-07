@@ -111,8 +111,7 @@ public enum SettingsHelpTopic: String, CaseIterable, Sendable {
         popover.contentSize = content.fittingSize
         self.popover = popover
         Self.current = self
-        let edge: NSRectEdge = [.wordRules, .ruleSources].contains(topic) ? .maxY : .minY
-        popover.show(relativeTo: bounds, of: self, preferredEdge: edge)
+        popover.show(relativeTo: bounds, of: self, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeFirstResponder(content)
     }
 }
