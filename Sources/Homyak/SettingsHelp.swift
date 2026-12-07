@@ -22,7 +22,7 @@ public enum SettingsHelpTopic: String, CaseIterable, Sendable {
         case .clipboardShortcut: return ("Открыть историю буфера", "Открывает историю поверх текущей программы. Нажмите на сочетание и введите новое.")
         case .retention: return ("Срок хранения", "Удалять незакреплённые записи, которыми не пользовались указанное число дней. Закреплённые записи сохраняются.")
         case .itemCount: return ("Количество записей", "При превышении лимита удаляются давно не использованные незакреплённые записи. Закреплённые сохраняются.")
-        case .itemSize: return ("Размер одной записи", "Максимальный размер одного копирования. Более крупные данные пропускаются целиком, а не обрезаются. МиБ — единица объёма данных, примерно мегабайт.")
+        case .itemSize: return ("Размер одной записи", "В историю попадают только копирования не больше этого размера. Более крупные пропускаются целиком. МиБ — примерно мегабайт.")
         case .historySize: return ("Размер истории", "Лимит объёма сохранённых записей. При превышении удаляются давно не использованные незакреплённые записи. Размер папки на диске может отличаться.")
         case .clipboardExclusions: return ("Не сохранять копирования", "Копирования из этих программ не попадают в историю. Например, добавьте программу с конфиденциальными данными. Прежние записи останутся.")
         case .snippets: return ("Шаблоны текста", "Сохранённые тексты для повторной вставки, например подпись или типовой ответ. Можно назначить отдельное сочетание клавиш.")
@@ -36,7 +36,7 @@ public enum SettingsHelpTopic: String, CaseIterable, Sendable {
         case .optionKey: return ("Последнее слово или отмена", "Нажмите и отпустите ⌥ (Option) отдельно: перевести последнее слово в другую раскладку или сразу отменить автоматическое исправление. Если Хомяк не найдёт последнее слово, обработает выделенный текст.")
         case .caseShortcut: return ("Сменить регистр", "Меняет регистр последнего набранного слова; если подходящего слова нет — выделенного текста. Повторное нажатие перебирает варианты.")
         case .layoutExclusions: return ("Не исправлять автоматически", "В этих программах отключены автоматическое переключение и исправление опечаток. Ручные команды продолжают работать.")
-        case .wordRules: return ("Слова-исключения", "«Не переключать» оставляет слово как набрано; «Переключать» принудительно меняет его раскладку, например ghbdtn → привет. Ручной ⌥ работает в обоих случаях.")
+        case .wordRules: return ("Слова-исключения", "«Не переключать» оставляет слово как набрано; «Переключать» принудительно меняет его раскладку, например ghbdtn → привет. Клавишей Option (⌥) можно вручную сменить раскладку последнего слова при любом правиле.")
         case .ruleSources: return ("Источник и счётчик", "«Словарь» — импортированное слово, «Вручную» — ваше правило, «Выучено» — результат повторных ручных исправлений. Счётчик показывает число подтверждений правила.")
         }
     }
@@ -56,11 +56,8 @@ public enum SettingsHelpTopic: String, CaseIterable, Sendable {
     public init(topic: SettingsHelpTopic) {
         self.topic = topic
         super.init(frame: .zero)
-        isBordered = false
-        imagePosition = .imageOnly
-        image = NSImage(systemSymbolName: "questionmark.circle", accessibilityDescription: nil)
-        symbolConfiguration = .init(pointSize: 14, weight: .regular)
-        contentTintColor = .secondaryLabelColor
+        bezelStyle = .helpButton
+        setButtonType(.momentaryPushIn)
         focusRingType = .default
         title = ""
         target = self
@@ -79,7 +76,11 @@ public enum SettingsHelpTopic: String, CaseIterable, Sendable {
         if window == nil { closeHelp() }
     }
     public override func cancelOperation(_ sender: Any?) { closeHelp() }
-    @objc public func closeHelp() { popover?.performClose(nil) }
+    @objc public func closeHelp() {
+        let wasShown = isHelpShown
+        popover?.close()
+        if wasShown, let window, !isHiddenOrHasHiddenAncestor { window.makeFirstResponder(self) }
+    }
     public static func closeAll(in view: NSView) {
         (view as? SettingsHelpButton)?.closeHelp()
         view.subviews.forEach { closeAll(in: $0) }
@@ -89,31 +90,18 @@ public enum SettingsHelpTopic: String, CaseIterable, Sendable {
         Self.current?.closeHelp()
         let heading = NSTextField(labelWithString: topic.title)
         heading.font = .systemFont(ofSize: 13, weight: .semibold)
-        let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)!, target: self, action: #selector(closeHelp))
-        close.isBordered = false
-        close.symbolConfiguration = .init(pointSize: 10, weight: .medium)
-        close.contentTintColor = .secondaryLabelColor
-        close.setAccessibilityLabel("Закрыть подсказку")
-        close.toolTip = "Закрыть подсказку"
-        close.keyEquivalent = "\u{1b}"
-        close.widthAnchor.constraint(equalToConstant: 22).isActive = true
-        close.heightAnchor.constraint(equalToConstant: 22).isActive = true
-        let titleRow = NSStackView(views: [heading, NSView(), close])
-        titleRow.alignment = .centerY
-        titleRow.spacing = 8
         let body = NSTextField(wrappingLabelWithString: topic.explanation)
         body.font = .systemFont(ofSize: 13)
         body.textColor = .labelColor
         body.preferredMaxLayoutWidth = 288
         body.setContentCompressionResistancePriority(.required, for: .vertical)
-        let content = SettingsHelpContent(views: [titleRow, body])
+        let content = SettingsHelpContent(views: [heading, body])
         content.close = { [weak self] in self?.closeHelp() }
         content.orientation = .vertical
         content.alignment = .leading
-        content.spacing = 6
-        content.edgeInsets = NSEdgeInsets(top: 10, left: 16, bottom: 16, right: 16)
+        content.spacing = 8
+        content.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         content.widthAnchor.constraint(equalToConstant: 320).isActive = true
-        titleRow.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -32).isActive = true
         body.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -32).isActive = true
         let controller = NSViewController()
         controller.view = content
@@ -123,7 +111,8 @@ public enum SettingsHelpTopic: String, CaseIterable, Sendable {
         popover.contentSize = content.fittingSize
         self.popover = popover
         Self.current = self
-        popover.show(relativeTo: bounds, of: self, preferredEdge: .maxX)
+        let edge: NSRectEdge = [.wordRules, .ruleSources].contains(topic) ? .maxY : .minY
+        popover.show(relativeTo: bounds, of: self, preferredEdge: edge)
         popover.contentViewController?.view.window?.makeFirstResponder(content)
     }
 }
