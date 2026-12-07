@@ -106,7 +106,7 @@ private final class SettingsFrameDefaults: UserDefaults {
             SettingsPermissionState(screenCapture: true, inputMonitoring: false, accessibility: false)
         }, brathPreferences: BrathPreferences(defaults: defaults), updates: updates, loginState: {
             SettingsLoginState(isEnabled: true, statusText: "Запуск при входе и восстановление после падения включены.")
-        }, version: "0.3.11")
+        }, version: "0.3.12")
         let window = SettingsFrameWindow(contentRect: view.bounds, styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = appearance
@@ -186,6 +186,9 @@ private final class SettingsFrameDefaults: UserDefaults {
                     }
                 }
                 window.offscreenKeyState = false
+                // This early renderer path never enters NSApplication.run(). Finish
+                // AppKit launch explicitly before requesting native activation.
+                NSApp.finishLaunching()
                 NSApp.activate()
                 window.makeKeyAndOrderFront(nil)
                 let activationDeadline = Date().addingTimeInterval(2)
@@ -201,6 +204,8 @@ private final class SettingsFrameDefaults: UserDefaults {
                 guard window.frame == frame, window.firstResponder === button, NSApp.isActive, window.isKeyWindow else { throw SettingsFrameError.captureFailed("focus or native window changed during capture") }
                 record(name, captured: window.contentView?.superview ?? view, mode: "native-window-focus", pixels: [image.pixelsWide, image.pixelsHigh], screenFrame: frame)
                 geometry[name]?["firstResponderID"] = button.identifier?.rawValue ?? ""
+                geometry[name]?["applicationActive"] = NSApp.isActive
+                geometry[name]?["keyWindow"] = window.isKeyWindow
             } else {
                 let priorWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
                 button.performClick(nil)
