@@ -50,8 +50,9 @@ private final class SettingsFrameDefaults: UserDefaults {
 }
 
 @MainActor private final class SettingsFrameWindow: NSWindow {
-    override var isKeyWindow: Bool { true }
-    override var isMainWindow: Bool { true }
+    var offscreenKeyState = true
+    override var isKeyWindow: Bool { offscreenKeyState || super.isKeyWindow }
+    override var isMainWindow: Bool { offscreenKeyState || super.isMainWindow }
 }
 
 @MainActor enum SettingsFrameRendering {
@@ -174,12 +175,30 @@ private final class SettingsFrameDefaults: UserDefaults {
             backdrop.order(.below, relativeTo: window.windowNumber)
             settle(view)
             if focus != nil {
+                // Genuine keyboard focus needs our own process to be active. Keep the
+                // previous app only in memory and restore it even if capture fails.
+                let previousApplication = NSWorkspace.shared.frontmostApplication
+                defer {
+                    window.orderOut(nil)
+                    backdrop.orderOut(nil)
+                    if let previousApplication, previousApplication.processIdentifier != getpid() {
+                        previousApplication.activate(options: [])
+                    }
+                }
+                window.offscreenKeyState = false
+                NSApp.activate()
+                window.makeKeyAndOrderFront(nil)
+                let activationDeadline = Date().addingTimeInterval(2)
+                while (!NSApp.isActive || !window.isKeyWindow) && Date() < activationDeadline {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+                }
+                guard NSApp.isActive, window.isKeyWindow else { throw SettingsFrameError.captureFailed("renderer fixture did not become active and key") }
                 guard window.makeFirstResponder(button), window.firstResponder === button else { throw SettingsFrameError.focusUnavailable(topic) }
                 settle(view)
                 let name = "focus-" + topic
                 let frame = window.frame
                 let image = try captureNativeGroup(window, frame: frame, to: directory.appendingPathComponent(name + ".png"))
-                guard window.frame == frame, window.firstResponder === button else { throw SettingsFrameError.captureFailed("focus or native window changed during capture") }
+                guard window.frame == frame, window.firstResponder === button, NSApp.isActive, window.isKeyWindow else { throw SettingsFrameError.captureFailed("focus or native window changed during capture") }
                 record(name, captured: window.contentView?.superview ?? view, mode: "native-window-focus", pixels: [image.pixelsWide, image.pixelsHigh], screenFrame: frame)
                 geometry[name]?["firstResponderID"] = button.identifier?.rawValue ?? ""
             } else {
