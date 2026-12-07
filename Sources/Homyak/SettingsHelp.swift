@@ -46,6 +46,10 @@ public enum SettingsHelpTopic: String, CaseIterable, Sendable {
     var close: (() -> Void)?
     override var acceptsFirstResponder: Bool { true }
     override func cancelOperation(_ sender: Any?) { close?() }
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { cancelOperation(nil) }
+        else { super.keyDown(with: event) }
+    }
 }
 
 @MainActor public final class SettingsHelpButton: NSButton {
