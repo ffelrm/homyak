@@ -104,9 +104,21 @@ func layoutPairChecks(table: LayoutTable) throws {
         check(reason(.unknown) == nil, original)
         check(reason(.empty) { _, language in language == .english } == nil, original)
     }
-    for (original, capitalized) in [("<a", "Бф"), ("{n", "Хт"), (">km", "Юль")] {
+    for (original, capitalized) in [(">km", "Юль"), (":tyz", "Женя")] {
+        let name = LayoutTokenFixture(table: table, language: .english)
+        name.known = { text, language in language == .english || text == capitalized }
+        try name.type(original + " ")
+        expectEqual(name.text, capitalized + " ")
+        check(name.reason == .pairList, original)
+    }
+    for (original, capitalized) in [("\"lbr", "Эдик"), ("\"vvf", "Эмма")] {
         let strokes = try require(table.strokes(for: original, in: .english))
-        check(LayoutDecision.conversion(strokes, current: .english, table: table) { text, language in language == .english || text == capitalized }.reason == nil, original)
+        check(LayoutDecision.conversion(strokes, current: .english, table: table) { text, language in language == .russian && text == capitalized }.reason == .knownWord, original)
+        expectEqual(table.convert(original, from: .english, keepQuotes: false), capitalized)
+    }
+    for (original, capitalized) in [("<a", "Бф"), ("{n", "Хт"), (">n", "Ют"), ("<th", "Бер"), ("}fdb", "Ъави")] {
+        let strokes = try require(table.strokes(for: original, in: .english))
+        check(LayoutDecision.conversion(strokes, current: .english, table: table) { text, _ in text == capitalized }.reason == nil, original)
     }
     for word in ["[the", "'the", ".km", ",in", "km", ">", ">1", "<s", "<br", "{p", "{b"] {
         guard let strokes = try? table.strokes(for: word, in: .english) else { continue }

@@ -307,7 +307,7 @@ public enum LayoutDecision {
                   eligible(alternate, strokes: word, language: current.other, table: table, allowMixedCase: rule != nil),
                   alternate.unicodeScalars.allSatisfy({ CharacterSet.letters.contains($0) || (48...57).contains($0.value) }) else { return nil }
         }
-        return LayoutCandidate(original: original.lowercased(), alternate: alternate.lowercased(), language: current, titleCase: LayoutCandidate.isTitleCase(original))
+        return LayoutCandidate(original: original.lowercased(), alternate: alternate.lowercased(), language: current, titleCase: LayoutCandidate.isTitleCase(original) || LayoutCandidate.capitalName(original, alternate: alternate))
     }
     private static func eligible(_ word: String, strokes: [LayoutStroke], language: LayoutLanguage, table: LayoutTable, allowMixedCase: Bool = false) -> Bool {
         if word.count == 1 { return word.unicodeScalars.allSatisfy { CharacterSet.letters.contains($0) } }

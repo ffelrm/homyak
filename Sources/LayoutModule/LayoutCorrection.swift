@@ -33,6 +33,10 @@ public struct LayoutCandidate {
         guard let first = text.unicodeScalars.first, ">:~".unicodeScalars.contains(first) else { return false }
         return text.unicodeScalars.dropFirst().contains { (0x61...0x7A).contains($0.value) }
     }
+    static func capitalName(_ original: String, alternate: String) -> Bool {
+        guard let first = original.unicodeScalars.first, ">:~\"".unicodeScalars.contains(first) else { return false }
+        return alternate.count >= 3 && isTitleCase(alternate)
+    }
     public static let singleLetterWords: [LayoutLanguage: Set<String>] = [.russian: ["а", "в", "и", "к", "о", "с", "у", "я"], .english: ["a", "i"]]
     public func shouldConvert(rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, known: (String, LayoutLanguage) -> Bool) -> Bool {
         conversionReason(rule: rule, vocabulary: vocabulary, previousContext: previousContext, known: known) != nil
