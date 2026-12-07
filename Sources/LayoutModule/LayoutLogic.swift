@@ -262,7 +262,9 @@ public enum LayoutDecision {
         }
     }
     public static func conversion(_ strokes: [LayoutStroke], current: LayoutLanguage, table: LayoutTable, rule: LayoutRuleAction? = nil, vocabulary: LayoutVocabulary? = nil, previousContext: LayoutWordContext = .empty, typoFix: Bool = false, lexicon: LayoutLexicon = LayoutLexicon(url: nil), deadline: TimeInterval = 0, now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, known: (String, LayoutLanguage) -> Bool) -> Result {
-        guard let candidate = candidate(strokes, current: current, table: table, rule: rule) else { return Result() }
+        guard let candidate = candidate(strokes, current: current, table: table, rule: rule) else {
+            return punctuatedConversion(strokes, current: current, table: table, rule: rule, vocabulary: vocabulary, previousContext: previousContext, lexicon: lexicon, known: known)
+        }
         let decision = candidate.conversion(rule: rule, vocabulary: vocabulary, previousContext: previousContext, lexicon: lexicon, known: known)
         let reason = decision.reason
         if current == .russian, typoFix, reason == .knownWord, rule == nil, vocabulary?.action(for: candidate.original) == nil,
@@ -288,6 +290,25 @@ public enum LayoutDecision {
             return Result(reason, rejection: reason == nil ? (typoRejection ?? prefixDecision.rejection ?? decision.rejection) : nil)
         }
         return Result(prefixReason, suffix: suffix.map { LayoutReplayStroke($0, text: table.string([$0], in: current)) })
+    }
+    public static func punctuatedCandidate(_ strokes: [LayoutStroke], current: LayoutLanguage, table: LayoutTable) -> LayoutCandidate? {
+        guard current == .russian else { return nil }
+        let word = wordStrokes(strokes, table: table)
+        let suffix = word.reversed().prefix { [",", "."].contains(table.string([$0], in: .english)) }.count
+        guard suffix > 0, word.count - suffix >= 2 else { return nil }
+        return candidate(Array(word.dropLast(suffix)), current: current, table: table)
+    }
+    private static func punctuatedConversion(_ strokes: [LayoutStroke], current: LayoutLanguage, table: LayoutTable, rule: LayoutRuleAction?, vocabulary: LayoutVocabulary?, previousContext: LayoutWordContext, lexicon: LayoutLexicon, known: (String, LayoutLanguage) -> Bool) -> Result {
+        guard rule != .keep, let prefix = punctuatedCandidate(strokes, current: current, table: table) else { return Result() }
+        let typed = table.string(wordStrokes(strokes, table: table), in: current)
+        let whole = LayoutCandidate(original: typed.lowercased(), alternate: prefix.alternate, language: current, titleCase: LayoutCandidate.isTitleCase(typed))
+        guard vocabulary?.action(for: whole.original) == nil, !LayoutTerms.contains(whole.original, language: current),
+              !whole.dictionaryKnown(whole.original, language: current, known: known) else { return Result() }
+        let decision = prefix.conversion(rule: rule, vocabulary: vocabulary, previousContext: previousContext, lexicon: lexicon, known: known)
+        guard decision.reason == .knownWord, prefix.alternate.count >= 3 || lexicon.frequency(prefix.alternate, language: .english) >= 100 else {
+            return Result(rejection: decision.rejection)
+        }
+        return Result(.knownWord)
     }
     public static func wordStrokes(_ strokes: [LayoutStroke], table: LayoutTable) -> [LayoutStroke] {
         Array(strokes.filter { !$0.keepsQuote }.drop(while: { table.isBoundary($0) }))

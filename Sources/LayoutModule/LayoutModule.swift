@@ -518,7 +518,7 @@ public final class LayoutModule {
             let typedWord = table.string(LayoutDecision.wordStrokes(word, table: table), in: language)
             let rule = LayoutDecision.rule(for: mixed?.candidate.original ?? commandCandidate?.original ?? typedWord, command: command != nil, vocabulary: settings.layoutVocabulary)
             let typoCandidate = mixed == nil && command == nil ? LayoutTypoFix.candidate(word, current: language, table: table, enabled: typoFix, rule: rule) : nil
-            guard let candidate = mixed?.candidate ?? commandCandidate ?? LayoutDecision.candidate(word, current: language, table: table, rule: rule) ?? typoCandidate else { boundarySkipped(ineligible); return true }
+            guard let candidate = mixed?.candidate ?? commandCandidate ?? LayoutDecision.candidate(word, current: language, table: table, rule: rule) ?? LayoutDecision.punctuatedCandidate(word, current: language, table: table) ?? typoCandidate else { boundarySkipped(ineligible); return true }
             if rule == .keep { return true }
             guard (auto && (mixed != nil ? dictionaries[language] != nil : (command != nil || rule == .convert || dictionaries.count == 2))) || (typoCandidate != nil && dictionaries[.russian] != nil) else { boundarySkipped(.noDictionaries); return true }
             if let trigger = event.copy() {

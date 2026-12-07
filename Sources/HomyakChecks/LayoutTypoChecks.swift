@@ -6,6 +6,7 @@ func layoutTypoChecks(table: LayoutTable) throws {
     try layoutLexiconChecks(table: table)
     try layoutFrequencyChecks(table: table)
     try layoutRussianTypoOverConversionChecks(table: table)
+    try layoutRussianPunctuationChecks(table: table)
     try layoutInsertionChecks(table: table)
     try layoutForeignTypoChecks(table: table)
     try layoutDurableTypoUndoChecks(table: table)

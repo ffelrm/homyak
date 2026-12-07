@@ -227,3 +227,41 @@ func layoutRussianTypoOverConversionChecks(table: LayoutTable) throws {
         check(decision.typo == nil, "\(counts) \(typoFix)")
     }
 }
+
+func layoutRussianPunctuationChecks(table: LayoutTable) throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("homyak-russian-punctuation-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appendingPathComponent("lexicon.txt")
+    try [layoutLexiconLine("mr", frequency: 1546), layoutLexiconLine("ch", frequency: 30)].joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+    let lexicon = LayoutLexicon(url: file)
+    let english: Set<String> = ["mcp", "hello", "mr", "cg", "ch", "a"]
+    func known(_ text: String, _ language: LayoutLanguage) -> Bool {
+        language == .english ? english.contains(text) : text == "хлеб"
+    }
+    for (input, output) in [("ЬСЗб", "MCP,"), ("ЬСЗю", "MCP."), ("руддщб", "hello,"), ("Руддщю", "Hello."), ("руддщюю", "hello.."), ("ЬКю", "MR.")] {
+        let strokes = try require(table.strokes(for: input, in: .russian))
+        check(LayoutDecision.punctuatedCandidate(strokes, current: .russian, table: table) != nil, input)
+        let decision = LayoutDecision.conversion(strokes, current: .russian, table: table, lexicon: lexicon, known: known)
+        check(decision.reason == .knownWord, input)
+        check(decision.suffix.isEmpty, input)
+        var plan = LayoutCorrection(word: strokes, boundary: LayoutReplayStroke(LayoutStroke(49), text: " "), now: 0)
+        check(decision.apply(to: &plan, now: 0) != nil, input)
+        var visible = input
+        var language = LayoutLanguage.russian
+        check(plan.perform(table: table, target: plan.target(from: .russian), select: { language = .english; return true }, send: { item in
+            if item.stroke.code == 51 { visible.removeLast() } else { visible += item.text ?? table.string([item.stroke], in: language) }
+            return true
+        }), input)
+        expectEqual(visible, output)
+        expectEqual(language, .english)
+    }
+    for input in ["спб", "срб", "фб", "хлеб", "ЬСЗБ", "ыщкенб", "б", "бю"] {
+        let strokes = try require(table.strokes(for: input, in: .russian))
+        check(LayoutDecision.conversion(strokes, current: .russian, table: table, lexicon: lexicon, known: known).reason == nil, input)
+    }
+    let mcp = try require(table.strokes(for: "ЬСЗб", in: .russian))
+    check(LayoutDecision.conversion(mcp, current: .russian, table: table, rule: .keep, lexicon: lexicon, known: known).reason == nil)
+    check(LayoutDecision.conversion(mcp, current: .russian, table: table, lexicon: lexicon) { text, language in language == .russian ? text == "ьсзб" : english.contains(text) }.reason == nil)
+    check(LayoutDecision.punctuatedCandidate(try require(table.strokes(for: "vty,", in: .english)), current: .english, table: table) == nil)
+}

@@ -49,6 +49,15 @@ func layoutBoundaryChecks(table: LayoutTable) throws {
         try fixture.option()
         expectEqual(fixture.text, "привет" + symbol + " ")
     }
+    for (input, output) in [("ЬСЗб", "MCP,"), ("руддщю", "hello.")] {
+        let fixture = LayoutTokenFixture(table: table, language: .russian)
+        fixture.known = { text, language in language == .english && ["mcp", "hello"].contains(text) }
+        try fixture.type(input + " ")
+        expectEqual(fixture.text, output + " ")
+        expectEqual(fixture.language, .english)
+        try fixture.option()
+        expectEqual(fixture.text, input + " ")
+    }
     for source in LayoutLanguage.allCases {
         let quoted = LayoutTokenFixture(table: table, language: source)
         quoted.known = { text, language in text == (language == .english ? "bypass" : "привет") }
