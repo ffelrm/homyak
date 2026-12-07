@@ -2,9 +2,10 @@ import AppKit
 import ClipboardModule
 import HomyakCore
 import HomyakSettingsUI
+import Darwin
 
 private enum SettingsFrameError: Error, CustomStringConvertible {
-    case invalidArguments, bitmap, topicMissing(String), popoverMissing(String), captureFailed(String), nativeScale(CGFloat)
+    case invalidArguments, bitmap, topicMissing(String), popoverMissing(String), captureFailed(String), nativeScale(CGFloat), serialization(String)
 
     var description: String {
         switch self {
@@ -14,6 +15,7 @@ private enum SettingsFrameError: Error, CustomStringConvertible {
         case .popoverMissing(let id): return "settingsHelp.\(id) did not open a visible native popover window"
         case .captureFailed(let message): return "native window capture failed: \(message)"
         case .nativeScale(let scale): return "native capture has scale \(scale), expected 2; no resampling was applied"
+        case .serialization(let message): return "cannot serialize native settings capture: \(message)"
         }
     }
 }
@@ -74,6 +76,10 @@ private final class SettingsFrameDefaults: UserDefaults {
             index += 2
         }
         guard let theme, let appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua) else { throw SettingsFrameError.invalidArguments }
+        // Serialize the entire topic fixture, including its AppKit window setup.
+        // All processes use the same inode; never unlink this lock file.
+        let captureLock = try topic.map { _ in try acquireCaptureLock() }
+        defer { if let captureLock { Darwin.close(captureLock) } }
         NSApp.setActivationPolicy(.accessory)
         NSApp.appearance = appearance
         let defaults = SettingsFrameDefaults()
@@ -140,7 +146,21 @@ private final class SettingsFrameDefaults: UserDefaults {
                 window.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - window.frame.width / 2,
                                               y: screen.visibleFrame.midY - window.frame.height / 2))
             }
-            window.orderFront(nil)
+            // Real native materials must only see our opaque fixture, not the owner's
+            // desktop. Keep the two fixture windows together without activating the app.
+            let backdrop = NSWindow(contentRect: window.frame.insetBy(dx: -640, dy: -360), styleMask: .borderless, backing: .buffered, defer: false)
+            backdrop.isReleasedWhenClosed = false
+            backdrop.appearance = appearance
+            backdrop.backgroundColor = .windowBackgroundColor
+            backdrop.isOpaque = true
+            backdrop.hasShadow = false
+            backdrop.ignoresMouseEvents = true
+            backdrop.level = .floating
+            window.level = .floating
+            defer { window.orderOut(nil); backdrop.orderOut(nil); backdrop.close() }
+            backdrop.orderFrontRegardless()
+            window.orderFrontRegardless()
+            backdrop.order(.below, relativeTo: window.windowNumber)
             settle(view)
             let priorWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
             button.performClick(nil)
@@ -149,6 +169,9 @@ private final class SettingsFrameDefaults: UserDefaults {
                 throw SettingsFrameError.popoverMissing(topic)
             }
             defer { popover.orderOut(nil) }
+            backdrop.setFrame(window.frame.union(popover.frame).insetBy(dx: -48, dy: -48), display: true)
+            backdrop.order(.below, relativeTo: window.windowNumber)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
             let contextName = "context-" + topic
             let contextPixels = try captureNativeWindow(window, to: directory.appendingPathComponent(contextName + ".png"))
             record(contextName, captured: window.contentView?.superview ?? view, mode: "native-window", pixels: contextPixels)
@@ -160,6 +183,23 @@ private final class SettingsFrameDefaults: UserDefaults {
                               ("manifest.json", ["appearance": theme, "scale": 2, "fixture": "isolated-settings", "topic": topic ?? ""] as [String: Any])] {
             try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]).write(to: directory.appendingPathComponent(name), options: .atomic)
         }
+    }
+
+    private static func acquireCaptureLock() throws -> Int32 {
+        let descriptor = Darwin.open("/tmp/homyak-settings-frame-capture.lock", O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, mode_t(0o600))
+        guard descriptor >= 0 else { throw SettingsFrameError.serialization(String(cString: strerror(errno))) }
+        var attributes = stat()
+        guard fstat(descriptor, &attributes) == 0, attributes.st_uid == geteuid(), attributes.st_mode & S_IFMT == S_IFREG else {
+            Darwin.close(descriptor)
+            throw SettingsFrameError.serialization("lock must be a regular file owned by the current user")
+        }
+        while flock(descriptor, LOCK_EX) != 0 {
+            if errno == EINTR { continue }
+            let message = String(cString: strerror(errno))
+            Darwin.close(descriptor)
+            throw SettingsFrameError.serialization(message)
+        }
+        return descriptor
     }
 
     private static func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
