@@ -42,6 +42,12 @@ public enum SettingsHelpTopic: String, CaseIterable, Sendable {
     }
 }
 
+@MainActor private final class SettingsHelpContent: NSStackView {
+    var close: (() -> Void)?
+    override var acceptsFirstResponder: Bool { true }
+    override func cancelOperation(_ sender: Any?) { close?() }
+}
+
 @MainActor public final class SettingsHelpButton: NSButton {
     public let topic: SettingsHelpTopic
     private var popover: NSPopover?
@@ -50,7 +56,12 @@ public enum SettingsHelpTopic: String, CaseIterable, Sendable {
     public init(topic: SettingsHelpTopic) {
         self.topic = topic
         super.init(frame: .zero)
-        bezelStyle = .helpButton
+        isBordered = false
+        imagePosition = .imageOnly
+        image = NSImage(systemSymbolName: "questionmark.circle", accessibilityDescription: nil)
+        symbolConfiguration = .init(pointSize: 14, weight: .regular)
+        contentTintColor = .secondaryLabelColor
+        focusRingType = .default
         title = ""
         target = self
         action = #selector(toggleHelp)
@@ -62,21 +73,47 @@ public enum SettingsHelpTopic: String, CaseIterable, Sendable {
         heightAnchor.constraint(equalToConstant: 22).isActive = true
     }
     public required init?(coder: NSCoder) { fatalError() }
-    public func closeHelp() { popover?.performClose(nil) }
+    public override var acceptsFirstResponder: Bool { true }
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { closeHelp() }
+    }
+    public override func cancelOperation(_ sender: Any?) { closeHelp() }
+    @objc public func closeHelp() { popover?.performClose(nil) }
+    public static func closeAll(in view: NSView) {
+        (view as? SettingsHelpButton)?.closeHelp()
+        view.subviews.forEach { closeAll(in: $0) }
+    }
     @objc private func toggleHelp() {
         if isHelpShown { closeHelp(); return }
         Self.current?.closeHelp()
         let heading = NSTextField(labelWithString: topic.title)
         heading.font = .systemFont(ofSize: 13, weight: .semibold)
+        let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)!, target: self, action: #selector(closeHelp))
+        close.isBordered = false
+        close.symbolConfiguration = .init(pointSize: 10, weight: .medium)
+        close.contentTintColor = .secondaryLabelColor
+        close.setAccessibilityLabel("Закрыть подсказку")
+        close.toolTip = "Закрыть подсказку"
+        close.keyEquivalent = "\u{1b}"
+        close.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        close.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        let titleRow = NSStackView(views: [heading, NSView(), close])
+        titleRow.alignment = .centerY
+        titleRow.spacing = 8
         let body = NSTextField(wrappingLabelWithString: topic.explanation)
         body.font = .systemFont(ofSize: 13)
         body.textColor = .labelColor
-        let content = NSStackView(views: [heading, body])
+        body.preferredMaxLayoutWidth = 288
+        body.setContentCompressionResistancePriority(.required, for: .vertical)
+        let content = SettingsHelpContent(views: [titleRow, body])
+        content.close = { [weak self] in self?.closeHelp() }
         content.orientation = .vertical
         content.alignment = .leading
-        content.spacing = 7
-        content.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
-        content.widthAnchor.constraint(equalToConstant: 304).isActive = true
+        content.spacing = 6
+        content.edgeInsets = NSEdgeInsets(top: 10, left: 16, bottom: 16, right: 16)
+        content.widthAnchor.constraint(equalToConstant: 320).isActive = true
+        titleRow.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -32).isActive = true
         body.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -32).isActive = true
         let controller = NSViewController()
         controller.view = content
@@ -87,5 +124,6 @@ public enum SettingsHelpTopic: String, CaseIterable, Sendable {
         self.popover = popover
         Self.current = self
         popover.show(relativeTo: bounds, of: self, preferredEdge: .maxX)
+        popover.contentViewController?.view.window?.makeFirstResponder(content)
     }
 }

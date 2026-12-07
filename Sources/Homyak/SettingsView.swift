@@ -166,7 +166,7 @@ public struct SettingsLoginState {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-@MainActor private func settingsList(_ scroll: NSScrollView, buttons: [NSView], note: NSTextField? = nil, tableInset: CGFloat = 0) -> NSStackView {
+@MainActor private func settingsList(_ scroll: NSScrollView, buttons: [NSView], note: NSView? = nil, tableInset: CGFloat = 0) -> NSStackView {
     let actions = NSStackView(views: buttons)
     actions.alignment = .centerY
     actions.spacing = 6
@@ -234,7 +234,7 @@ public struct SettingsLoginState {
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
-    func group(_ title: String, rows: [(String, NSView)], noteLeading: CGFloat? = nil, noteBottom: CGFloat = 0) {
+    func group(_ title: String, rows: [(String, NSView)], noteLeading: CGFloat? = nil, noteBottom: CGFloat = 0, help: [String: SettingsHelpTopic] = [:], sectionHelp: SettingsHelpTopic? = nil) {
         let content = NSStackView()
         content.orientation = .vertical
         content.alignment = .leading
@@ -243,6 +243,7 @@ public struct SettingsLoginState {
         for (index, pair) in rows.enumerated() {
             let (title, value) = pair
             let note = value.identifier?.rawValue == "settingsNote"
+            let topic = help[title] ?? (value as? NSButton).flatMap { help[$0.title] }
             if index > 0 && !note {
                 let separator = settingsSeparator()
                 content.addArrangedSubview(separator)
@@ -254,14 +255,23 @@ public struct SettingsLoginState {
             row.addSubview(value)
             if !title.isEmpty {
                 let label = NSTextField(labelWithString: title)
-                labelWidth = max(labelWidth, label.intrinsicContentSize.width)
-                label.translatesAutoresizingMaskIntoConstraints = false
-                row.addSubview(label)
+                let labelView: NSView
+                if let topic {
+                    let inline = NSStackView(views: [label, SettingsHelpButton(topic: topic)])
+                    inline.spacing = 4
+                    inline.alignment = .centerY
+                    inline.setHuggingPriority(.required, for: .horizontal)
+                    label.setContentHuggingPriority(.required, for: .horizontal)
+                    labelView = inline
+                } else { labelView = label }
+                labelWidth = max(labelWidth, label.intrinsicContentSize.width + (topic == nil ? 0 : 26))
+                labelView.translatesAutoresizingMaskIntoConstraints = false
+                row.addSubview(labelView)
                 label.setContentCompressionResistancePriority(.required, for: .horizontal)
                 let labelAlignment = (value as? NSStackView).flatMap { $0.orientation == .vertical ? $0.arrangedSubviews.first : nil } ?? row
                 NSLayoutConstraint.activate([
-                    label.leadingAnchor.constraint(equalTo: row.leadingAnchor), label.centerYAnchor.constraint(equalTo: labelAlignment.centerYAnchor),
-                    label.trailingAnchor.constraint(equalTo: value.leadingAnchor, constant: -16)
+                    labelView.leadingAnchor.constraint(equalTo: row.leadingAnchor), labelView.centerYAnchor.constraint(equalTo: labelAlignment.centerYAnchor),
+                    labelView.trailingAnchor.constraint(lessThanOrEqualTo: value.leadingAnchor, constant: -16)
                 ])
             }
             if title.isEmpty, let button = value as? NSButton, !button.isBordered, button.identifier?.rawValue != "settingsValue" {
@@ -270,6 +280,16 @@ public struct SettingsLoginState {
                 let leading = value.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: note ? noteLeading ?? valueOffset : valueOffset)
                 if !note || noteLeading == nil { valueLeadingConstraints.append(leading) }
                 leading.isActive = true
+            }
+            if title.isEmpty, let topic {
+                let hint = SettingsHelpButton(topic: topic)
+                hint.translatesAutoresizingMaskIntoConstraints = false
+                row.addSubview(hint)
+                NSLayoutConstraint.activate([
+                    hint.leadingAnchor.constraint(equalTo: value.trailingAnchor, constant: 4),
+                    hint.centerYAnchor.constraint(equalTo: value.centerYAnchor),
+                    hint.trailingAnchor.constraint(lessThanOrEqualTo: row.trailingAnchor)
+                ])
             }
             if note { value.trailingAnchor.constraint(equalTo: row.trailingAnchor).isActive = true }
             else { value.trailingAnchor.constraint(lessThanOrEqualTo: row.trailingAnchor).isActive = true }
@@ -288,9 +308,9 @@ public struct SettingsLoginState {
             content.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24).isActive = true
         }
-        wideGroup(title, content: content)
+        wideGroup(title, content: content, help: sectionHelp)
     }
-    func wideGroup(_ title: String, content: NSView, note: NSTextField? = nil) {
+    func wideGroup(_ title: String, content: NSView, note: NSTextField? = nil, help: SettingsHelpTopic? = nil) {
         let card = SettingsCard()
         let body = NSStackView(views: [content])
         body.orientation = .vertical
@@ -303,7 +323,12 @@ public struct SettingsLoginState {
             let heading = NSTextField(labelWithString: title)
             heading.font = .systemFont(ofSize: 13, weight: .semibold)
             heading.identifier = NSUserInterfaceItemIdentifier("settingsSectionHeading")
-            views.append(heading)
+            if let help {
+                let inline = NSStackView(views: [heading, SettingsHelpButton(topic: help)])
+                inline.alignment = .centerY
+                inline.spacing = 4
+                views.append(inline)
+            } else { views.append(heading) }
         }
         views.append(card)
         var footnote: NSStackView?
@@ -501,16 +526,16 @@ public struct SettingsLoginState {
         styleSettingsNote(loginStatus)
         styleSettingsNote(updateStatus)
         group("Приложение", rows: [("", login), ("", loginStatus), ("Оформление", appearanceChoice)], noteLeading: 20)
-        group("Части Хомяка", rows: [("", clipboardPart), ("", screenshotsPart), ("", layoutPart), ("", brath)])
+        group("Части Хомяка", rows: [("", clipboardPart), ("", screenshotsPart), ("", layoutPart), ("", brath)], help: ["Brath": .brath], sectionHelp: .modules)
         let storage = NSStackView(views: [settingsNote("на этом Mac, зашифровано"), clearButton])
         storage.alignment = .centerY
         storage.spacing = 8
-        group("История", rows: [("Запись буфера", pause), ("Хранение", storage)])
+        group("История", rows: [("Запись буфера", pause), ("Хранение", storage)], help: ["Запись буфера": .recordingPause, "Хранение": .localStorage])
         automaticUpdates.target = self; automaticUpdates.action = #selector(toggleUpdates)
         automaticUpdates.identifier = NSUserInterfaceItemIdentifier("automaticUpdates")
         checkUpdates.target = self; checkUpdates.action = #selector(checkForUpdates)
         checkUpdates.identifier = NSUserInterfaceItemIdentifier("checkUpdates")
-        group("Обновления", rows: [("", automaticUpdates), ("", checkUpdates), ("", updateStatus), ("Версия", NSStackView(views: [settingsNote(version)]))], noteBottom: 12)
+        group("Обновления", rows: [("", automaticUpdates), ("", checkUpdates), ("", updateStatus), ("Версия", NSStackView(views: [settingsNote(version)]))], noteBottom: 12, help: ["Обновлять автоматически": .automaticUpdates])
         NotificationCenter.default.addObserver(self, selector: #selector(syncUpdateStatus), name: UpdatePreferences.statusDidChange, object: updates)
         syncUpdateStatus()
         permissions.orientation = .vertical; permissions.alignment = .leading; permissions.spacing = 10
@@ -602,11 +627,15 @@ public struct SettingsLoginState {
             let status = NSStackView(views: [icon, state])
             status.alignment = .centerY
             status.spacing = 6
-            guard !granted else { return [label, status, NSGridCell.emptyContentView] }
+            let topic: SettingsHelpTopic = pane == "Privacy_ScreenCapture" ? .screenPermission : (pane == "Privacy_ListenEvent" ? .inputPermission : .accessibilityPermission)
+            let inline = NSStackView(views: [label, SettingsHelpButton(topic: topic)])
+            inline.alignment = .centerY
+            inline.spacing = 4
+            guard !granted else { return [inline, status, NSGridCell.emptyContentView] }
             let button = NSButton(title: "Открыть настройки", target: self, action: #selector(openPermission(_:)))
             button.identifier = NSUserInterfaceItemIdentifier(pane)
             button.controlSize = .small
-            return [label, status, button]
+            return [inline, status, button]
         })
         grid.identifier = NSUserInterfaceItemIdentifier("settingsPermissions")
         grid.columnSpacing = 8; grid.rowSpacing = 0; grid.yPlacement = .center
@@ -658,9 +687,9 @@ public struct SettingsLoginState {
             ("Количество записей", numberControl(tag: 1, value: settings.maxItems, min: 100, max: 10000, increment: 100, unit: "записей")),
             ("Размер записи", numberControl(tag: 2, value: settings.maxClipMegabytes, min: 1, max: 1024, increment: 1, unit: "МиБ")),
             ("Размер истории", numberControl(tag: 3, value: settings.maxHistoryMegabytes, min: 1, max: 102400, increment: 1, unit: "МиБ"))
-        ])
-        wideGroup("Программы-исключения", content: ApplicationExclusions(read: { settings.excludedBundleIDs }, write: { settings.excludedBundleIDs = $0 }, applications: applications, presentAddition: presentAddition))
-        wideGroup("Шаблоны", content: snippets)
+        ], help: ["Сочетание": .clipboardShortcut, "Срок хранения": .retention, "Количество записей": .itemCount, "Размер записи": .itemSize, "Размер истории": .historySize])
+        wideGroup("Программы-исключения", content: ApplicationExclusions(read: { settings.excludedBundleIDs }, write: { settings.excludedBundleIDs = $0 }, applications: applications, presentAddition: presentAddition), help: .clipboardExclusions)
+        wideGroup("Шаблоны", content: snippets, help: .snippets)
     }
     required init?(coder: NSCoder) { fatalError() }
     private func numberControl(tag: Int, value: Int, min: Double, max: Double, increment: Double, unit: String) -> NSView {
@@ -720,7 +749,7 @@ public struct SettingsLoginState {
         percent.stringValue = "\(Int((settings.screenshotDimLevel * 100).rounded())) %"
         percent.font = .systemFont(ofSize: 13)
         percent.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        group("Снимок области", rows: [("Сочетание", recorder), ("Папка сохранения", folder)])
+        group("Снимок области", rows: [("Сочетание", recorder), ("Папка сохранения", folder)], help: ["Сочетание": .screenshotShortcut])
         updateVideoFolder()
         videoFolder.font = .systemFont(ofSize: 13)
         videoFolder.textColor = .secondaryLabelColor
@@ -729,8 +758,8 @@ public struct SettingsLoginState {
         let videoDirectory = NSStackView(views: [videoFolder, NSButton(title: "Выбрать…", target: self, action: #selector(chooseVideoFolder))])
         videoDirectory.spacing = 8
         videoDirectory.alignment = .centerY
-        group("Запись видео", rows: [("Сочетание", videoRecorder), ("Папка", videoDirectory)])
-        group("Редактор", rows: [("Затемнение экрана", NSStackView(views: [slider, percent])), ("Сохранить", settingsKey("⌃S", explanation: "сохранить PNG и закрыть")), ("Скопировать", settingsKey("⌃C", explanation: "скопировать и закрыть"))])
+        group("Запись видео", rows: [("Сочетание", videoRecorder), ("Папка", videoDirectory)], help: ["Сочетание": .videoShortcut])
+        group("Редактор", rows: [("Затемнение экрана", NSStackView(views: [slider, percent])), ("Сохранить", settingsKey("⌃S", explanation: "сохранить PNG и закрыть")), ("Скопировать", settingsKey("⌃C", explanation: "скопировать и закрыть"))], help: ["Затемнение экрана": .dimming])
         observer = NotificationCenter.default.addObserver(forName: .homyakSettingsDidChange, object: settings, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateVideoFolder() }
         }
@@ -787,14 +816,17 @@ public struct SettingsLoginState {
         keepQuotes.state = settings.layoutKeepQuotes ? .on : .off
         keepQuotes.target = self; keepQuotes.action = #selector(toggleQuotes)
         keepQuotes.identifier = NSUserInterfaceItemIdentifier("settingsValue")
-        let switching = NSStackView(views: [automatic, keepQuotes])
+        let quoteHint = NSStackView(views: [keepQuotes, SettingsHelpButton(topic: .keepQuotes)])
+        quoteHint.alignment = .centerY
+        quoteHint.spacing = 4
+        let switching = NSStackView(views: [automatic, quoteHint])
         switching.orientation = .vertical
         switching.alignment = .leading
         switching.spacing = 6
         let recorder = settingsRecorder(settings.layoutCaseHotkey) { settings.layoutCaseHotkey = $0; return settings.layoutCaseHotkey }
-        group("", rows: [("Автопереключение", switching), ("Исправлять опечатки", typoFix), ("Последнее слово / отмена", settingsKey("⌥")), ("Сменить регистр", recorder)])
-        wideGroup("Программы-исключения", content: exclusions, note: settingsNote("Исключения отключают автоматику; ручные сочетания работают."))
-        wideGroup("Слова-исключения", content: words)
+        group("", rows: [("Автопереключение", switching), ("Исправлять опечатки", typoFix), ("Последнее слово / отмена", settingsKey("⌥")), ("Сменить регистр", recorder)], help: ["Автопереключение": .autoSwitch, "Исправлять опечатки": .typoFix, "Последнее слово / отмена": .optionKey, "Сменить регистр": .caseShortcut])
+        wideGroup("Программы-исключения", content: exclusions, note: settingsNote("Исключения отключают автоматику; ручные сочетания работают."), help: .layoutExclusions)
+        wideGroup("Слова-исключения", content: words, help: .wordRules)
         observer = NotificationCenter.default.addObserver(forName: .homyakSettingsDidChange, object: settings, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -844,7 +876,10 @@ public struct SettingsLoginState {
         actions.identifier = NSUserInterfaceItemIdentifier("layoutWordActions")
         styleSettingsNote(count)
         scroll.heightAnchor.constraint(equalToConstant: table.rowHeight * 4 + (table.headerView?.frame.height ?? 0) + scroll.contentInsets.top + scroll.contentInsets.bottom).isActive = true
-        settingsEmbed(settingsList(scroll, buttons: [actions], note: count, tableInset: 10), in: self, inset: 1)
+        let legend = NSStackView(views: [count, SettingsHelpButton(topic: .ruleSources)])
+        legend.alignment = .centerY
+        legend.spacing = 4
+        settingsEmbed(settingsList(scroll, buttons: [actions], note: legend, tableInset: 10), in: self, inset: 1)
         reload()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -967,6 +1002,7 @@ public enum SettingsList: Hashable {
     }
     public func selectSection(_ id: String) {
         guard let page = pages[id] else { return }
+        SettingsHelpButton.closeAll(in: self)
         window?.makeFirstResponder(nil)
         subviews.forEach { $0.removeFromSuperview() }
         selected = id
@@ -1115,7 +1151,10 @@ public enum SettingsList: Hashable {
         recorder.action = #selector(RecorderButton.beginRecording)
         recorder.onRecorded = { [weak self] _ in self?.errorLabel.stringValue = "" }
         let clear = NSButton(title: "Снять сочетание", target: self, action: #selector(clearHotkey))
-        let hotkeys = NSStackView(views: [NSTextField(labelWithString: "Сочетание"), recorder, clear])
+        let hotkeyTitle = NSStackView(views: [NSTextField(labelWithString: "Сочетание"), SettingsHelpButton(topic: .snippetShortcut)])
+        hotkeyTitle.alignment = .centerY
+        hotkeyTitle.spacing = 4
+        let hotkeys = NSStackView(views: [hotkeyTitle, recorder, clear])
         saveButton.target = self
         saveButton.action = #selector(saveSnippet)
         errorLabel.textColor = .systemRed
