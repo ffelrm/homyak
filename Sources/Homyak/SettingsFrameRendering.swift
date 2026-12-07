@@ -200,7 +200,9 @@ private final class SettingsFrameDefaults: UserDefaults {
                 settle(view)
                 let name = "focus-" + topic
                 let frame = window.frame
-                let image = try captureNativeGroup(window, frame: frame, to: directory.appendingPathComponent(name + ".png"))
+                let image = try ProcessInfo.processInfo.environment["HOMYAK_SETTINGS_PREVIEW_HOST_CAPTURE"] == "1"
+                    ? captureThroughHost(window, frame: frame, directory: directory, to: directory.appendingPathComponent(name + ".png"))
+                    : captureNativeGroup(window, frame: frame, to: directory.appendingPathComponent(name + ".png"))
                 guard window.frame == frame, window.firstResponder === button, NSApp.isActive, window.isKeyWindow else { throw SettingsFrameError.captureFailed("focus or native window changed during capture") }
                 record(name, captured: window.contentView?.superview ?? view, mode: "native-window-focus", pixels: [image.pixelsWide, image.pixelsHigh], screenFrame: frame)
                 geometry[name]?["firstResponderID"] = button.identifier?.rawValue ?? ""
@@ -288,6 +290,31 @@ private final class SettingsFrameDefaults: UserDefaults {
         guard let png = bitmap.representation(using: .png, properties: [:]) else { throw SettingsFrameError.bitmap }
         try png.write(to: url, options: .atomic)
         return [width, height]
+    }
+
+    private static func captureThroughHost(_ window: NSWindow, frame: NSRect, directory: URL, to url: URL) throws -> NSBitmapImageRep {
+        let request: [String: Any] = ["version": 1, "pid": getpid(), "windowNumber": window.windowNumber,
+                                      "frame": [frame.minX, frame.minY, frame.width, frame.height]]
+        let requestURL = directory.appendingPathComponent("host-focus-request.json")
+        let completionURL = directory.appendingPathComponent("host-focus-complete.json")
+        let imageURL = directory.appendingPathComponent("host-focus.png")
+        try JSONSerialization.data(withJSONObject: request).write(to: requestURL, options: .atomic)
+        let deadline = Date().addingTimeInterval(15)
+        while !FileManager.default.fileExists(atPath: completionURL.path), Date() < deadline {
+            guard NSApp.isActive, window.isKeyWindow else { throw SettingsFrameError.captureFailed("focus lost while waiting for host capture") }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        guard FileManager.default.fileExists(atPath: completionURL.path) else { throw SettingsFrameError.captureFailed("host capture timed out") }
+        guard let result = try JSONSerialization.jsonObject(with: Data(contentsOf: completionURL)) as? [String: Any], result["success"] as? Bool == true else {
+            let message = (try? JSONSerialization.jsonObject(with: Data(contentsOf: completionURL)) as? [String: Any])?["error"] as? String
+            throw SettingsFrameError.captureFailed(message ?? "host capture failed")
+        }
+        guard let bitmap = NSBitmapImageRep(data: try Data(contentsOf: imageURL)) else { throw SettingsFrameError.bitmap }
+        let actual = [bitmap.pixelsWide, bitmap.pixelsHigh]
+        let expected = [Int((frame.width * 2).rounded()), Int((frame.height * 2).rounded())]
+        guard actual == expected else { throw SettingsFrameError.nativeDimensions(actual, expected) }
+        try Data(contentsOf: imageURL).write(to: url, options: .atomic)
+        return bitmap
     }
 
     private static func captureNativeGroup(_ window: NSWindow, frame: NSRect, to url: URL) throws -> NSBitmapImageRep {

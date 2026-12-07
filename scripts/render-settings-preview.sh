@@ -41,10 +41,20 @@ with open(sys.argv[1], 'wb') as output:
 PY
 /usr/bin/codesign --force --sign - "$APP" > "$PREVIEW_RUN/signing.log" 2>&1
 
-# Background launch keeps the actual previous app available to the renderer's
-# focus restoration. --focus alone activates this isolated preview process.
+# Native focus needs a foreground LaunchServices launch so macOS can grant
+# cooperative activation. Other captures stay in the background.
 # No production bundle, defaults, launch agent or installation is modified.
-if ! /usr/bin/open -n -W -g --stdout "$PREVIEW_RUN/stdout.log" --stderr "$PREVIEW_RUN/stderr.log" "$APP" --args --render-settings-frames "$FRAMES" "$@"; then
+FOCUS_CAPTURE=false
+for argument in "$@"; do
+  if [ "$argument" = "--focus" ]; then FOCUS_CAPTURE=true; fi
+done
+if [ "$FOCUS_CAPTURE" = true ]; then
+  swiftc "$ROOT/scripts/settings-capture-host.swift" -o "$PREVIEW_RUN/settings-capture-host"
+  if ! "$PREVIEW_RUN/settings-capture-host" "$APP" "$FRAMES" "$PREVIEW_RUN/stdout.log" "$PREVIEW_RUN/stderr.log" --render-settings-frames "$FRAMES" "$@"; then
+    [ ! -f "$PREVIEW_RUN/stderr.log" ] || cat "$PREVIEW_RUN/stderr.log" >&2
+    exit 1
+  fi
+elif ! /usr/bin/open -n -W -g --stdout "$PREVIEW_RUN/stdout.log" --stderr "$PREVIEW_RUN/stderr.log" "$APP" --args --render-settings-frames "$FRAMES" "$@"; then
   echo "Could not launch settings preview: $APP" >&2
   exit 1
 fi
