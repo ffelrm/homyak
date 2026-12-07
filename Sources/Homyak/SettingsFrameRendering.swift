@@ -5,7 +5,7 @@ import HomyakSettingsUI
 import Darwin
 
 private enum SettingsFrameError: Error, CustomStringConvertible {
-    case invalidArguments, bitmap, topicMissing(String), popoverMissing(String), captureFailed(String), nativeScale(CGFloat), serialization(String)
+    case invalidArguments, bitmap, topicMissing(String), popoverMissing(String), captureFailed(String), nativeDimensions([Int], [Int]), serialization(String)
 
     var description: String {
         switch self {
@@ -14,7 +14,7 @@ private enum SettingsFrameError: Error, CustomStringConvertible {
         case .topicMissing(let id): return "no settings help button with identifier settingsHelp.\(id)"
         case .popoverMissing(let id): return "settingsHelp.\(id) did not open a visible native popover window"
         case .captureFailed(let message): return "native window capture failed: \(message)"
-        case .nativeScale(let scale): return "native capture has scale \(scale), expected 2; no resampling was applied"
+        case .nativeDimensions(let actual, let expected): return "native group capture has pixels \(actual), expected \(expected) at 2x; no resampling was applied"
         case .serialization(let message): return "cannot serialize native settings capture: \(message)"
         }
     }
@@ -110,14 +110,19 @@ private final class SettingsFrameDefaults: UserDefaults {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var texts: [String: [String]] = [:]
         var geometry: [String: [String: Any]] = [:]
-        func record(_ name: String, captured: NSView, mode: String, pixels: [Int]) {
-            texts[name] = descendants(captured).compactMap(controlText).filter { !$0.isEmpty }
+        func record(_ name: String, captured: NSView, mode: String, pixels: [Int], screenFrame: NSRect? = nil, additional: [NSView] = []) {
+            let children = ([captured] + additional).flatMap(descendants)
+            let size = screenFrame?.size ?? captured.bounds.size
+            texts[name] = children.compactMap(controlText).filter { !$0.isEmpty }
             geometry[name] = ["mode": mode, "scale": 2, "pixels": pixels,
-                              "points": [captured.bounds.width, captured.bounds.height],
-                              "controls": descendants(captured).filter { !$0.isHiddenOrHasHiddenAncestor && $0 is NSControl }.map { child in
-                let rect = child.convert(child.bounds, to: captured)
+                              "points": [size.width, size.height],
+                              "controls": children.filter { !$0.isHiddenOrHasHiddenAncestor && $0 is NSControl }.map { child in
+                let rect = screenFrame == nil ? child.convert(child.bounds, to: captured) :
+                    (child.window?.convertToScreen(child.convert(child.bounds, to: nil)) ?? child.bounds)
+                let origin = screenFrame?.origin ?? .zero
+                let top = screenFrame?.maxY ?? captured.bounds.maxY
                 return ["id": child.identifier?.rawValue ?? "", "class": String(describing: type(of: child)),
-                        "text": controlText(child) ?? "", "rect": [rect.minX, captured.bounds.maxY - rect.maxY, rect.width, rect.height],
+                        "text": controlText(child) ?? "", "rect": [rect.minX - origin.x, top - rect.maxY, rect.width, rect.height],
                         "fontSize": (child as? NSControl)?.font?.pointSize ?? 0] as [String: Any]
             }]
         }
@@ -172,12 +177,21 @@ private final class SettingsFrameDefaults: UserDefaults {
             backdrop.setFrame(window.frame.union(popover.frame).insetBy(dx: -48, dy: -48), display: true)
             backdrop.order(.below, relativeTo: window.windowNumber)
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            let settingsFrame = window.frame, popoverFrame = popover.frame
+            let groupFrame = settingsFrame.union(popoverFrame)
+            let popupView = popover.contentView?.superview ?? popover.contentView!
             let contextName = "context-" + topic
-            let contextPixels = try captureNativeWindow(window, to: directory.appendingPathComponent(contextName + ".png"))
-            record(contextName, captured: window.contentView?.superview ?? view, mode: "native-window", pixels: contextPixels)
+            // screencapture includes attached popover windows in the parent's group.
+            // Capture this group exactly once; derive the child image only by cropping.
+            let group = try captureNativeGroup(window, frame: groupFrame, to: directory.appendingPathComponent(contextName + ".png"))
+            guard window.frame == settingsFrame, popover.frame == popoverFrame else { throw SettingsFrameError.captureFailed("native group moved during capture") }
+            let contextPixels = [group.pixelsWide, group.pixelsHigh]
+            record(contextName, captured: window.contentView?.superview ?? view, mode: "native-window-group", pixels: contextPixels, screenFrame: groupFrame, additional: [popupView])
+            geometry[contextName]?["groupFrame"] = [groupFrame.minX, groupFrame.minY, groupFrame.width, groupFrame.height]
+            geometry[contextName]?["popoverFrame"] = [popoverFrame.minX, popoverFrame.minY, popoverFrame.width, popoverFrame.height]
             let name = "help-" + topic
-            let pixels = try captureNativeWindow(popover, to: directory.appendingPathComponent(name + ".png"))
-            record(name, captured: popover.contentView?.superview ?? popover.contentView!, mode: "native-window", pixels: pixels)
+            let pixels = try cropPopover(group, frame: popoverFrame, in: groupFrame, to: directory.appendingPathComponent(name + ".png"))
+            record(name, captured: popupView, mode: "native-window-crop", pixels: pixels, screenFrame: popoverFrame)
         }
         for (name, value) in [("texts.json", texts as Any), ("geometry.json", geometry as Any),
                               ("manifest.json", ["appearance": theme, "scale": 2, "fixture": "isolated-settings", "topic": topic ?? ""] as [String: Any])] {
@@ -235,7 +249,7 @@ private final class SettingsFrameDefaults: UserDefaults {
         return [width, height]
     }
 
-    private static func captureNativeWindow(_ window: NSWindow, to url: URL) throws -> [Int] {
+    private static func captureNativeGroup(_ window: NSWindow, frame: NSRect, to url: URL) throws -> NSBitmapImageRep {
         guard NSApp.windows.contains(where: { $0 === window }), window.isVisible, window.windowNumber > 0 else { throw SettingsFrameError.popoverMissing("window") }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
@@ -246,8 +260,23 @@ private final class SettingsFrameDefaults: UserDefaults {
         process.waitUntilExit()
         let errorText = String(data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         guard process.terminationStatus == 0, let bitmap = NSBitmapImageRep(data: try Data(contentsOf: url)) else { throw SettingsFrameError.captureFailed(errorText) }
-        let scale = CGFloat(bitmap.pixelsWide) / window.frame.width
-        guard abs(scale - 2) < 0.02, abs(CGFloat(bitmap.pixelsHigh) / window.frame.height - 2) < 0.02 else { throw SettingsFrameError.nativeScale(scale) }
-        return [bitmap.pixelsWide, bitmap.pixelsHigh]
+        let actual = [bitmap.pixelsWide, bitmap.pixelsHigh]
+        let expected = [Int((frame.width * 2).rounded()), Int((frame.height * 2).rounded())]
+        guard actual == expected else { throw SettingsFrameError.nativeDimensions(actual, expected) }
+        return bitmap
+    }
+
+    private static func cropPopover(_ bitmap: NSBitmapImageRep, frame: NSRect, in group: NSRect, to url: URL) throws -> [Int] {
+        let rect = CGRect(x: ((frame.minX - group.minX) * 2).rounded(),
+                          y: ((group.maxY - frame.maxY) * 2).rounded(),
+                          width: (frame.width * 2).rounded(), height: (frame.height * 2).rounded())
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(bitmap.pixelsWide), height: CGFloat(bitmap.pixelsHigh))
+        guard frame.width > 0, frame.height > 0, group.contains(frame), bounds.contains(rect),
+              let image = bitmap.cgImage?.cropping(to: rect) else { throw SettingsFrameError.captureFailed("popover crop is outside its native group") }
+        let output = NSBitmapImageRep(cgImage: image)
+        output.size = frame.size
+        guard let png = output.representation(using: .png, properties: [:]) else { throw SettingsFrameError.bitmap }
+        try png.write(to: url, options: .atomic)
+        return [image.width, image.height]
     }
 }
