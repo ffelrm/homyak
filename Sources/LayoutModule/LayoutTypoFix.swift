@@ -147,18 +147,41 @@ public enum LayoutTypoFix {
             } else { insertionDeadline = deadline }
             let original = table.string(strokes, in: .russian)
             let letters = Array(candidate.original)
-            var unique: String?
+            var inserted: [(text: String, frequency: Int)] = []
+            var deleted: [(text: String, frequency: Int)] = []
+            func collect(_ text: String, into results: inout [(text: String, frequency: Int)]) -> Bool {
+                guard now() < insertionDeadline else { return false }
+                guard checked.insert(text).inserted, !LayoutTypoTerms.blocks(candidate.original, replacement: text) else { return true }
+                guard let known = isKnown(text), now() < insertionDeadline else { return false }
+                if known { results.append((text, lexicon.frequency(text, language: .russian))) }
+                return true
+            }
             for index in 0...letters.count {
                 for letter in "абвгдеёжзийклмнопрстуфхцчшщъыьэюя" {
-                    guard now() < insertionDeadline else { return (nil, nil) }
                     var variant = letters
                     variant.insert(letter, at: index)
-                    let text = String(variant)
-                    guard checked.insert(text).inserted, !LayoutTypoTerms.blocks(candidate.original, replacement: text) else { continue }
-                    guard let known = isKnown(text), now() < insertionDeadline else { return (nil, nil) }
-                    if known {
-                        guard unique == nil else { return (nil, .typoAmbiguous) }
-                        unique = text
+                    guard collect(String(variant), into: &inserted) else { return (nil, nil) }
+                }
+            }
+            for index in letters.indices {
+                var variant = letters
+                variant.remove(at: index)
+                guard collect(String(variant), into: &deleted) else { return (nil, nil) }
+            }
+            guard now() < insertionDeadline else { return (nil, nil) }
+            let count = inserted.count + deleted.count
+            var unique: String?
+            if count == 1 { unique = (inserted.first ?? deleted.first)?.text }
+            else if !inserted.isEmpty && !deleted.isEmpty {
+                // Frequency may choose between edit classes, but never between
+                // multiple candidates within the winning class. Inspect every
+                // known competitor before accepting the tenfold advantage.
+                for (group, others) in [(inserted, deleted), (deleted, inserted)] where group.count == 1 {
+                    let best = group[0]
+                    let otherFrequency = max(1, others.map(\.frequency).max() ?? 0)
+                    if best.frequency >= 20, otherFrequency <= best.frequency / 10 {
+                        unique = best.text
+                        break
                     }
                 }
             }
@@ -168,6 +191,7 @@ public enum LayoutTypoFix {
                 guard now() < insertionDeadline else { return (nil, nil) }
                 return (table.strokes(for: result, in: .russian), nil)
             }
+            if count > 1 { return (nil, .typoAmbiguous) }
         }
         if shortUnknown || shortKnown {
             matches.sort { $0.frequency > $1.frequency }

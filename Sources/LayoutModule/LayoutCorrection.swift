@@ -161,8 +161,8 @@ public struct LayoutCorrection {
         !cancelled && mixedOriginal == nil && wordSuffix.isEmpty && tail.isEmpty && ![36, 76, 48].contains(boundary.stroke.code)
     }
     public mutating func fixTypo(with strokes: [LayoutStroke], language: LayoutLanguage? = nil) {
-        let insertion = strokes.count == word.count + 1 && strokes.count <= 64 && language == nil && permitsInsertion
-        guard strokes.count == word.count || insertion, (!released || insertion), !cancelled else { return }
+        let lengthChange = abs(strokes.count - word.count) == 1 && !strokes.isEmpty && strokes.count <= 64 && word.count <= 64 && language == nil && permitsInsertion
+        guard strokes.count == word.count || lengthChange, (!released || lengthChange), !cancelled else { return }
         typoWord = strokes
         typoLanguage = language
     }
@@ -195,8 +195,8 @@ public struct LayoutCorrection {
         if released {
             var replay = LayoutBoundaryReplay()
             for item in [boundary] + tail {
-                let insertion = typoWord.map { $0.count == word.count + 1 } ?? false
-                let rendered = insertion ? LayoutReplayStroke(item.stroke, text: item.text ?? table.string([item.stroke], in: target)) : replay.rendered(item, table: table, target: target)
+                let lengthChange = typoWord.map { abs($0.count - word.count) == 1 } ?? false
+                let rendered = lengthChange ? LayoutReplayStroke(item.stroke, text: item.text ?? table.string([item.stroke], in: target)) : replay.rendered(item, table: table, target: target)
                 if !send(rendered) { return false }
             }
         }

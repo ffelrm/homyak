@@ -415,7 +415,7 @@ public struct LayoutReplacement {
             return send(LayoutStroke(51)) && sendText(word[0], replacementText)
         }
         guard renderedWord == nil || renderedWord?.map(\.stroke) == word else { return false }
-        guard wordDeletionCount == word.count || (undoesTypo && renderedWord != nil && wordDeletionCount == word.count + 1 && wordDeletionCount <= 64) else { return false }
+        guard wordDeletionCount == word.count || (undoesTypo && !typoChangesLayout && renderedWord != nil && wordDeletionCount > 0 && wordDeletionCount <= 64 && word.count <= 64 && abs(wordDeletionCount - word.count) == 1) else { return false }
         guard !word.isEmpty, wordDeletionCount + tail.count <= 512, (renderedWord != nil && !typoChangesLayout) || select(target) else { return false }
         for _ in 0..<(wordDeletionCount + tail.count + (trailingSpace ? 1 : 0)) { if !send(LayoutStroke(51)) { return false } }
         for item in renderedWord ?? word.map({ LayoutReplayStroke($0, text: table.string([$0], in: target)) }) {
