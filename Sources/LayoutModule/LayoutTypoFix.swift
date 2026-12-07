@@ -10,6 +10,25 @@ public enum LayoutTypoFix {
         [0, 1, 2, 3, 5, 4, 38, 40, 37, 41, 39],
         [6, 7, 8, 9, 11, 45, 46, 43, 47, 44]
     ]
+    public static func frequentNeighbor(_ strokes: [LayoutStroke], table: LayoutTable, lexicon: LayoutLexicon) -> [LayoutStroke]? {
+        guard let candidate = candidate(strokes, current: .russian, table: table, enabled: true) else { return nil }
+        var found: [(strokes: [LayoutStroke], frequency: Int)] = []
+        var checked = Set<String>()
+        for (index, stroke) in strokes.enumerated() {
+            for code in neighbors(of: stroke.code, table: table) {
+                var variant = strokes
+                variant[index] = LayoutStroke(code, shift: stroke.shift, capsLock: stroke.capsLock)
+                let text = table.string(variant, in: .russian).lowercased()
+                guard checked.insert(text).inserted, !LayoutTypoTerms.blocks(candidate.original, replacement: text) else { continue }
+                let frequency = lexicon.frequency(text, language: .russian)
+                if frequency > 0 { found.append((variant, frequency)) }
+            }
+        }
+        found.sort { $0.frequency > $1.frequency }
+        guard let best = found.first, best.frequency >= 10,
+              found.dropFirst().first.map({ $0.frequency <= best.frequency / 10 }) ?? true else { return nil }
+        return best.strokes
+    }
     public static func neighbors(of code: UInt16, table: LayoutTable) -> [UInt16] {
         keys(near: code, table: table) { row, index in [(row, index - 1), (row, index + 1)] }
     }
@@ -156,14 +175,14 @@ public enum LayoutTypoFix {
                 if known { results.append((text, lexicon.frequency(text, language: .russian))) }
                 return true
             }
-            for index in 0...letters.count {
+            for index in 1..<letters.count {
                 for letter in "абвгдеёжзийклмнопрстуфхцчшщъыьэюя" {
                     var variant = letters
                     variant.insert(letter, at: index)
                     guard collect(String(variant), into: &inserted) else { return (nil, nil) }
                 }
             }
-            for index in letters.indices {
+            for index in 1..<(letters.count - 1) {
                 var variant = letters
                 variant.remove(at: index)
                 guard collect(String(variant), into: &deleted) else { return (nil, nil) }
@@ -184,6 +203,10 @@ public enum LayoutTypoFix {
                         break
                     }
                 }
+            }
+            if unique == nil, count > 1 {
+                let used = (inserted + deleted).filter { $0.frequency > 0 }
+                if used.count == 1 { unique = used[0].text }
             }
             if let unique {
                 let result = original == original.uppercased() ? unique.uppercased() :

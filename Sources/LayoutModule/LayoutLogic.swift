@@ -247,13 +247,14 @@ public enum LayoutDecision {
         public let suffix: [LayoutReplayStroke]
         public let rejection: LayoutLogEvent?
         public let typo: [LayoutStroke]?
-        init(_ reason: LayoutCandidate.ConversionReason? = nil, suffix: [LayoutReplayStroke] = [], rejection: LayoutLogEvent? = nil, typo: [LayoutStroke]? = nil) {
-            self.reason = reason; self.suffix = suffix; self.rejection = rejection; self.typo = typo
+        public let typoLanguage: LayoutLanguage?
+        init(_ reason: LayoutCandidate.ConversionReason? = nil, suffix: [LayoutReplayStroke] = [], rejection: LayoutLogEvent? = nil, typo: [LayoutStroke]? = nil, typoLanguage: LayoutLanguage? = .russian) {
+            self.reason = reason; self.suffix = suffix; self.rejection = rejection; self.typo = typo; self.typoLanguage = typoLanguage
         }
         public func apply(to plan: inout LayoutCorrection, now: TimeInterval) -> LayoutCandidate.ConversionReason? {
             if let typo {
                 guard now < plan.deadline else { return nil }
-                plan.fixTypo(with: typo, language: .russian)
+                plan.fixTypo(with: typo, language: typoLanguage)
                 guard plan.typoWord != nil else { return nil }
             }
             plan.preserveWordSuffix(suffix)
@@ -264,6 +265,11 @@ public enum LayoutDecision {
         guard let candidate = candidate(strokes, current: current, table: table, rule: rule) else { return Result() }
         let decision = candidate.conversion(rule: rule, vocabulary: vocabulary, previousContext: previousContext, lexicon: lexicon, known: known)
         let reason = decision.reason
+        if current == .russian, typoFix, reason == .knownWord, rule == nil, vocabulary?.action(for: candidate.original) == nil,
+           lexicon.frequency(candidate.alternate, language: .english) == 0,
+           let fixed = LayoutTypoFix.frequentNeighbor(strokes, table: table, lexicon: lexicon) {
+            return Result(.knownWord, typo: fixed, typoLanguage: nil)
+        }
         guard current == .english, rule == nil, vocabulary?.action(for: candidate.original) == nil,
               reason == nil || reason == .letters || (typoFix && reason == .knownWord) else { return Result(reason, rejection: decision.rejection) }
         var typoRejection: LayoutLogEvent?

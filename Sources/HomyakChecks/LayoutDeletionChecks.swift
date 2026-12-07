@@ -17,6 +17,13 @@ func layoutDeletionChecks(table: LayoutTable) throws {
             table: table, enabled: enabled, allowInsertion: allow, rule: rule, lexicon: try lexicon(counts), deadline: 1, now: { 0 }) { text, _ in words.contains(text) }
         return (answer.strokes.map { table.string($0, in: .russian) }, answer.rejection)
     }
+    let compound: Set<String> = ["компоновка", "компоновцска"]
+    expectEqual(try result("компоновска", counts: ["компоновка": 4], words: compound).0, "компоновка")
+    expectEqual(try result("компоновска", words: compound).1, .typoAmbiguous)
+    for (input, word) in [("автозапуску", "автозапуск"), ("вдолгую", "долгую"), ("инвойса", "инвойсам"), ("пробация", "апробация")] {
+        expectEqual(try result(input, counts: [word: 50], words: [word]).0, nil)
+    }
+    expectEqual(try result("приветт", words: ["привет"]).0, "привет")
     let competing: Set<String> = ["должны", "доложены"]
     // These are synthetic fixture counts for the reported words, not imported data.
     for (input, expected) in [("доложны", "должны"), ("Доложны", "Должны"), ("ДОЛОЖНЫ", "ДОЛЖНЫ")] {
@@ -47,7 +54,7 @@ func layoutDeletionChecks(table: LayoutTable) throws {
     expectEqual(try result("проверть", counts: ["проверить": 1000, "проверять": 1], words: ["проверить", "проверять"]).0, nil)
     // Repeated identical letters produce one candidate string, not ambiguity.
     expectEqual(try result("классс", words: ["класс"]).0, "класс")
-    expectEqual(try result("Адолжны", words: ["должны"]).0, "Должны")
+    expectEqual(try result("Адолжны", words: ["должны"]).0, nil)
     expectEqual(try result("доложны", words: competing.union(["доложны"])).0, nil)
     expectEqual(try result("доложны", counts: ["должны": 1000], words: competing, allow: false).0, nil)
     expectEqual(try result("доложны", counts: ["должны": 1000], words: competing, enabled: false).0, nil)
@@ -55,7 +62,7 @@ func layoutDeletionChecks(table: LayoutTable) throws {
     expectEqual(try result("запушуу", words: ["запушу"]).0, "запушу")
     expectEqual(try result("мержать", words: ["ержать"]).0, nil)
     expectEqual(try result("прощел", counts: ["прощл": 1000], words: ["прошел", "прощл"]).0, "прошел")
-    expectEqual(try result("абвг", words: ["абв"]).0, "абв")
+    expectEqual(try result("абгв", words: ["абв"]).0, "абв")
     expectEqual(try result("абв", words: ["аб"]).0, nil)
     expectEqual(try result(String(repeating: "м", count: 64), words: [String(repeating: "м", count: 63)]).0, nil)
 

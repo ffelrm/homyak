@@ -4,7 +4,7 @@ import LayoutModule
 func layoutInsertionChecks(table: LayoutTable) throws {
     try layoutDeletionChecks(table: table)
     try releasedTypoSearchChecks(table: table)
-    let samples = [("конкрето", "конкретно"), ("Олжно", "Должно"),
+    let samples = [("конкрето", "конкретно"), ("Длжно", "Должно"),
                    (String(repeating: "м", count: 63), String(repeating: "м", count: 64))]
     for (original, corrected) in samples {
         let word = try require(table.strokes(for: original, in: .russian))

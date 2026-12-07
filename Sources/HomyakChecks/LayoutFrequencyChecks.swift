@@ -188,3 +188,42 @@ func layoutFrequencyChecks(table: LayoutTable) throws {
         }
     }
 }
+
+func layoutRussianTypoOverConversionChecks(table: LayoutTable) throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("homyak-russian-typo-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    func lexicon(_ counts: [String: Int]) throws -> LayoutLexicon {
+        let file = folder.appendingPathComponent(UUID().uuidString + ".txt")
+        try counts.map { layoutLexiconLine($0.key, frequency: $0.value) }.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+        return LayoutLexicon(url: file)
+    }
+    func known(_ text: String, _ language: LayoutLanguage) -> Bool {
+        language == .english ? text == "bib" : ["ищи", "иги"].contains(text)
+    }
+    func decide(_ input: String, counts: [String: Int], typoFix: Bool = true) throws -> LayoutDecision.Result {
+        LayoutDecision.conversion(try require(table.strokes(for: input, in: .russian)), current: .russian, table: table, typoFix: typoFix, lexicon: try lexicon(counts), deadline: 1, now: { 0 }, known: known)
+    }
+    for (input, output) in [("иши", "ищи"), ("Иши", "Ищи")] {
+        let strokes = try require(table.strokes(for: input, in: .russian))
+        let decision = try decide(input, counts: ["ищи": 18])
+        check(decision.reason == .knownWord, input)
+        check(decision.typo != nil, input)
+        var plan = LayoutCorrection(word: strokes, boundary: LayoutReplayStroke(LayoutStroke(49), text: " "), now: 0)
+        check(decision.apply(to: &plan, now: 0) != nil, input)
+        expectEqual(plan.target(from: .russian), .russian)
+        var visible = input
+        var selected = false
+        check(plan.perform(table: table, target: plan.target(from: .russian), select: { selected = true; return true }, send: { item in
+            if item.stroke.code == 51 { visible.removeLast() } else { visible += item.text ?? table.string([item.stroke], in: .russian) }
+            return true
+        }), input)
+        expectEqual(visible + " ", output + " ")
+        check(!selected, input)
+    }
+    for (counts, typoFix) in [(["ищи": 18], false), (["ищи": 18, "bib": 3], true), (["ищи": 9], true), (["ищи": 18, "иги": 5], true), ([String: Int](), true)] {
+        let decision = try decide("иши", counts: counts, typoFix: typoFix)
+        check(decision.reason == .knownWord, "\(counts) \(typoFix)")
+        check(decision.typo == nil, "\(counts) \(typoFix)")
+    }
+}
