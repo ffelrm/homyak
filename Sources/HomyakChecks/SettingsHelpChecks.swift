@@ -180,7 +180,8 @@ private final class SettingsHelpDefaults: UserDefaults {
     let escape = try require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                             windowNumber: popover.windowNumber, context: nil, characters: "\u{1b}",
                                             charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
-    check(popover.performKeyEquivalent(with: escape), "native popover handles Escape")
+    check(escape.window === popover, "Escape targets only our native help window")
+    popover.sendEvent(escape)
     waitFor { !pauseHelp.isHelpShown }
     check(!pauseHelp.isHelpShown, "Escape closes help")
     if pauseHelp.isHelpShown { pauseHelp.closeHelp(); waitFor { !pauseHelp.isHelpShown } }
