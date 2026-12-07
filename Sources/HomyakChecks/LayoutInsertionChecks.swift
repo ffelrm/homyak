@@ -2,6 +2,7 @@ import Foundation
 import LayoutModule
 
 func layoutInsertionChecks(table: LayoutTable) throws {
+    try releasedTypoSearchChecks(table: table)
     let samples = [("конкрето", "конкретно"), ("Олжно", "Должно"),
                    (String(repeating: "м", count: 63), String(repeating: "м", count: 64))]
     for (original, corrected) in samples {
@@ -79,4 +80,92 @@ func layoutInsertionChecks(table: LayoutTable) throws {
     check(!continued.permitsInsertion)
     continued.fixTypo(with: fixed)
     check(continued.typoWord == nil)
+}
+
+
+private func releasedTypoSearchChecks(table: LayoutTable) throws {
+    let input = try require(table.strokes(for: "соображет", in: .russian))
+    let corrected = "соображает"
+    // Cold original/ordinary checks can consume the initial 40 ms before insertion.
+    for initiallyExpired in [false, true] {
+        var time: TimeInterval = initiallyExpired ? 0.06 : 0
+        var preparations = 0
+        var lookups = 0
+        var plan = LayoutCorrection(word: input, boundary: LayoutReplayStroke(LayoutStroke(49)), now: 0)
+        let answer = LayoutTypoFix.replacement(input, current: .russian, table: table, enabled: true, prepareInsertion: {
+            preparations += 1
+            check(plan.release(now: time))
+            return time + LayoutTypoFix.insertionInterval
+        }, deadline: 0.04, now: { time }) { text, _ in
+            lookups += 1
+            if !initiallyExpired && lookups == 1 { time = 0.05 }
+            else { time += 0.0003 }
+            if text.count == input.count + 1 { check(plan.released, "insertion never holds the keyboard") }
+            return text == corrected
+        }
+        expectEqual(preparations, 1)
+        let fixed = try require(answer.strokes)
+        expectEqual(table.string(fixed, in: .russian), corrected)
+        plan.fixTypo(with: fixed)
+        check(plan.typoWord != nil)
+    }
+    // Ordinary checks and insertion share one released budget, not 500 ms each.
+    var time: TimeInterval = 0
+    var preparations = 0
+    var inserted = false
+    let timedOut = LayoutTypoFix.replacement(input, current: .russian, table: table, enabled: true, prepareInsertion: {
+        preparations += 1
+        return time + LayoutTypoFix.insertionInterval
+    }, deadline: 0.04, now: { time }) { text, _ in
+        if time == 0 { time = 0.05 }
+        else { time += text.count == input.count + 1 ? 0.002 : 0.02 }
+        inserted = inserted || text.count == input.count + 1
+        return text == corrected
+    }
+    check(inserted)
+    check(timedOut.strokes == nil, "partial enumeration cannot assert uniqueness")
+    expectEqual(preparations, 1)
+    check(time >= 0.55 && time < 0.58, "insertion did not restart the released budget")
+
+    for staleTime in [TimeInterval.infinity, .nan] {
+        var called = false
+        let stale = LayoutTypoFix.replacement(input, current: .russian, table: table, enabled: true, prepareInsertion: {
+            called = true; return 1
+        }, deadline: 0.04, now: { staleTime }) { _, _ in check(false); return false }
+        check(!called && stale.strokes == nil)
+    }
+    // Replayed queued input can invalidate the job during preparation itself.
+    time = 0.05
+    var calls = 0
+    let cancelled = LayoutTypoFix.replacement(input, current: .russian, table: table, enabled: true, prepareInsertion: {
+        calls += 1; time = .infinity; return 1
+    }, deadline: 0.04, now: { time }) { _, _ in check(false); return false }
+    check(cancelled.strokes == nil)
+    expectEqual(calls, 1)
+    for allowInsertion in [false, true] {
+        calls = 0
+        let refused = LayoutTypoFix.replacement(input, current: .russian, table: table, enabled: true,
+            allowInsertion: allowInsertion, prepareInsertion: { calls += 1; return nil }, deadline: 0.04, now: { 0.05 }) { _, _ in
+                check(false, "refused or foreign search cannot perform a lookup"); return false
+            }
+        check(refused.strokes == nil)
+        expectEqual(calls, allowInsertion ? 1 : 0)
+    }
+    for word in ["абв", String(repeating: "м", count: 64)] {
+        let strokes = try require(table.strokes(for: word, in: .russian))
+        let skipped = LayoutTypoFix.replacement(strokes, current: .russian, table: table, enabled: true,
+            prepareInsertion: { check(false); return 1 }, deadline: 0.04, now: { 0.05 }) { _, _ in check(false); return false }
+        check(skipped.strokes == nil)
+    }
+    let ambiguous = try require(table.strokes(for: "проверть", in: .russian))
+    let ambiguity = LayoutTypoFix.replacement(ambiguous, current: .russian, table: table, enabled: true,
+        prepareInsertion: { 1 }, deadline: 0.04, now: { 0.05 }) { text, _ in ["проверить", "проверять"].contains(text) }
+    check(ambiguity.strokes == nil && ambiguity.rejection == .typoAmbiguous)
+
+    let sameLength = try require(table.strokes(for: "прощел", in: .russian))
+    var plan = LayoutCorrection(word: sameLength, boundary: LayoutReplayStroke(LayoutStroke(49)), now: 0)
+    let late = LayoutTypoFix.replacement(sameLength, current: .russian, table: table, enabled: true,
+        prepareInsertion: { check(plan.release(now: 0.05)); return 1 }, deadline: 0.04, now: { 0.05 }) { text, _ in text == "прошел" }
+    plan.fixTypo(with: try require(late.strokes))
+    check(plan.typoWord == nil, "released same-length correction remains forbidden")
 }

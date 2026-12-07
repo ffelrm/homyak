@@ -2,9 +2,9 @@ import Foundation
 import HomyakCore
 
 public enum LayoutTypoFix {
-    // The full cold dictionary pass measured ~48 ms on the owner's Mac.
-    // This budget is used only after the keyboard has already been released.
-    public static let insertionInterval: TimeInterval = 0.15
+    // Cold exact lookups can exceed 150 ms. One shared budget covers the
+    // remaining search only after keyboard release; the next key cancels it.
+    public static let insertionInterval: TimeInterval = 0.5
     private static let rows: [[UInt16]] = [
         [12, 13, 14, 15, 17, 16, 32, 34, 31, 35, 33, 30],
         [0, 1, 2, 3, 5, 4, 38, 40, 37, 41, 39],
@@ -40,26 +40,47 @@ public enum LayoutTypoFix {
                                    layoutConverted: Bool = false, allowInsertion: Bool = true, prepareInsertion: (() -> TimeInterval?)? = nil, rule: LayoutRuleAction? = nil, lexicon: LayoutLexicon = LayoutLexicon(url: nil), deadline: TimeInterval,
                                    now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
                                    known: (String, LayoutLanguage) -> Bool?) -> (strokes: [LayoutStroke]?, rejection: LayoutLogEvent?) {
-        guard !layoutConverted, let candidate = candidate(strokes, current: current, table: table, enabled: enabled, rule: rule), now() < deadline else { return (nil, nil) }
+        guard !layoutConverted, let candidate = candidate(strokes, current: current, table: table, enabled: enabled, rule: rule) else { return (nil, nil) }
+        var releaseAttempted = false
+        var releasedDeadline: TimeInterval?
+        func prepareReleasedSearch() -> Bool {
+            let time = now()
+            guard time.isFinite else { return false }
+            if let releasedDeadline { return time < releasedDeadline }
+            guard !releaseAttempted, allowInsertion, (4..<64).contains(strokes.count), let prepareInsertion else { return false }
+            releaseAttempted = true
+            guard let prepared = prepareInsertion(), prepared.isFinite else { return false }
+            releasedDeadline = prepared
+            // Replaying queued input in prepareInsertion may cancel this job.
+            let afterRelease = now()
+            return afterRelease.isFinite && afterRelease < prepared
+        }
+        func withinDeadline() -> Bool {
+            let time = now()
+            guard time.isFinite else { return false }
+            if let releasedDeadline { return time < releasedDeadline }
+            return time < deadline || prepareReleasedSearch()
+        }
+        guard withinDeadline() else { return (nil, nil) }
         func isKnown(_ text: String) -> Bool? {
             lexicon.contains(text, language: .russian) ? true : known(text, .russian)
         }
-        guard let lowerKnown = isKnown(candidate.original), now() < deadline else { return (nil, nil) }
+        guard let lowerKnown = isKnown(candidate.original), withinDeadline() else { return (nil, nil) }
         var originalKnown = lowerKnown
         if !originalKnown {
-            guard let capitalizedKnown = isKnown(candidate.original.prefix(1).uppercased() + candidate.original.dropFirst()), now() < deadline else { return (nil, nil) }
+            guard let capitalizedKnown = isKnown(candidate.original.prefix(1).uppercased() + candidate.original.dropFirst()), withinDeadline() else { return (nil, nil) }
             originalKnown = capitalizedKnown
         }
         let confusion = originalKnown && !lexicon.isEmpty && lexicon.frequency(candidate.original, language: .russian) == 0
         let shortUnknown = !originalKnown && strokes.count < 4 && !lexicon.isEmpty
         let shortKnown = confusion && strokes.count == 2
-        guard !originalKnown || confusion, confusion || strokes.count >= 4 || shortUnknown, now() < deadline else { return (nil, nil) }
+        guard !originalKnown || confusion, confusion || strokes.count >= 4 || shortUnknown, withinDeadline() else { return (nil, nil) }
         var matches: [(strokes: [LayoutStroke], frequency: Int)] = []
         var confusionMatches: [(strokes: [LayoutStroke], frequency: Int)] = []
         var checked = Set<String>()
         for (index, stroke) in strokes.enumerated() {
             for code in neighbors(of: stroke.code, table: table) {
-                guard now() < deadline else { return (nil, nil) }
+                guard withinDeadline() else { return (nil, nil) }
                 var swapsConfusion = false
                 if confusion {
                     let source = table.string([stroke], in: .russian).lowercased()
@@ -72,14 +93,14 @@ public enum LayoutTypoFix {
                 let text = table.string(variant, in: .russian).lowercased()
                 guard checked.insert(text).inserted, !LayoutTypoTerms.blocks(candidate.original, replacement: text) else { continue }
                 let frequency = lexicon.frequency(text, language: .russian)
-                guard now() < deadline else { return (nil, nil) }
+                guard withinDeadline() else { return (nil, nil) }
                 if confusion {
                     if swapsConfusion && frequency >= 20 { confusionMatches.append((variant, frequency)) }
                     if shortKnown && frequency > 0 { matches.append((variant, frequency)) }
                 } else if shortUnknown {
                     if frequency > 0 { matches.append((variant, frequency)) }
                 } else {
-                    guard let variantKnown = isKnown(text), now() < deadline else { return (nil, nil) }
+                    guard let variantKnown = isKnown(text), withinDeadline() else { return (nil, nil) }
                     if variantKnown {
                         matches.append((variant, frequency))
                         if lexicon.isEmpty, matches.count > 1 { return (nil, .typoAmbiguous) }
@@ -87,7 +108,7 @@ public enum LayoutTypoFix {
                 }
             }
         }
-        guard now() < deadline else { return (nil, nil) }
+        guard withinDeadline() else { return (nil, nil) }
         if !confusion && !shortUnknown && matches.isEmpty {
             let diagonal = strokes.indices.flatMap { index in
                 diagonals(of: strokes[index].code, table: table).map { code in
@@ -106,7 +127,7 @@ public enum LayoutTypoFix {
             for variants in [diagonal, swapped] {
                 var found: [(strokes: [LayoutStroke], frequency: Int)] = []
                 for variant in variants {
-                    guard now() < deadline else { return (nil, nil) }
+                    guard withinDeadline() else { return (nil, nil) }
                     let text = table.string(variant, in: .russian).lowercased()
                     guard checked.insert(text).inserted, !LayoutTypoTerms.blocks(candidate.original, replacement: text) else { continue }
                     let frequency = lexicon.frequency(text, language: .russian)
@@ -115,13 +136,13 @@ public enum LayoutTypoFix {
                 found.sort { $0.frequency > $1.frequency }
                 guard let best = found.first, best.frequency >= 20 else { continue }
                 guard found.dropFirst().first.map({ $0.frequency <= best.frequency / 10 }) ?? true else { return (nil, .typoAmbiguous) }
-                return now() < deadline ? (best.strokes, nil) : (nil, nil)
+                return withinDeadline() ? (best.strokes, nil) : (nil, nil)
             }
         }
         if allowInsertion && !originalKnown && strokes.count >= 4 && strokes.count < 64 && matches.isEmpty {
             let insertionDeadline: TimeInterval
-            if let prepareInsertion {
-                guard let prepared = prepareInsertion() else { return (nil, nil) }
+            if prepareInsertion != nil {
+                guard prepareReleasedSearch(), let prepared = releasedDeadline else { return (nil, nil) }
                 insertionDeadline = prepared
             } else { insertionDeadline = deadline }
             let original = table.string(strokes, in: .russian)
@@ -152,7 +173,7 @@ public enum LayoutTypoFix {
             matches.sort { $0.frequency > $1.frequency }
             if let best = matches.first, best.frequency >= (shortKnown ? 1000 : 100),
                matches.dropFirst().first.map({ $0.frequency <= best.frequency / 10 }) ?? true {
-                return now() < deadline ? (best.strokes, nil) : (nil, nil)
+                return withinDeadline() ? (best.strokes, nil) : (nil, nil)
             }
             if shortUnknown { return (nil, matches.count > 1 ? .typoAmbiguous : nil) }
         }
@@ -161,7 +182,7 @@ public enum LayoutTypoFix {
         if !confusion {
             matches.sort { $0.frequency > $1.frequency }
             if matches[0].frequency >= 5, matches[1].frequency <= matches[0].frequency / 2 {
-                return now() < deadline ? (matches[0].strokes, nil) : (nil, nil)
+                return withinDeadline() ? (matches[0].strokes, nil) : (nil, nil)
             }
         }
         return (nil, .typoAmbiguous)
