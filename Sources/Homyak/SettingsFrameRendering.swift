@@ -1,0 +1,213 @@
+import AppKit
+import ClipboardModule
+import HomyakCore
+import HomyakSettingsUI
+
+private enum SettingsFrameError: Error, CustomStringConvertible {
+    case invalidArguments, bitmap, topicMissing(String), popoverMissing(String), captureFailed(String), nativeScale(CGFloat)
+
+    var description: String {
+        switch self {
+        case .invalidArguments: return "usage: --render-settings-frames <directory> --appearance light|dark [--topic id]"
+        case .bitmap: return "cannot create the 2x settings bitmap"
+        case .topicMissing(let id): return "no settings help button with identifier settingsHelp.\(id)"
+        case .popoverMissing(let id): return "settingsHelp.\(id) did not open a visible native popover window"
+        case .captureFailed(let message): return "native window capture failed: \(message)"
+        case .nativeScale(let scale): return "native capture has scale \(scale), expected 2; no resampling was applied"
+        }
+    }
+}
+
+/// No persistent or global defaults domains are consulted by the settings fixture.
+private final class SettingsFrameDefaults: UserDefaults {
+    private let lock = NSRecursiveLock()
+    private var values: [String: Any] = [:]
+    override func object(forKey key: String) -> Any? {
+        lock.lock(); defer { lock.unlock() }
+        return values[key]
+    }
+    override func set(_ value: Any?, forKey key: String) {
+        lock.lock(); defer { lock.unlock() }
+        values[key] = value
+    }
+    override func removeObject(forKey key: String) {
+        lock.lock(); defer { lock.unlock() }
+        values.removeValue(forKey: key)
+    }
+    override func register(defaults dictionary: [String: Any]) {
+        lock.lock(); defer { lock.unlock() }
+        values.merge(dictionary) { current, _ in current }
+    }
+    override func integer(forKey key: String) -> Int { object(forKey: key) as? Int ?? 0 }
+    override func double(forKey key: String) -> Double { object(forKey: key) as? Double ?? 0 }
+    override func bool(forKey key: String) -> Bool { object(forKey: key) as? Bool ?? false }
+    override func data(forKey key: String) -> Data? { object(forKey: key) as? Data }
+    override func string(forKey key: String) -> String? { object(forKey: key) as? String }
+    override func stringArray(forKey key: String) -> [String]? { object(forKey: key) as? [String] }
+}
+
+@MainActor private final class SettingsFrameWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
+}
+
+@MainActor enum SettingsFrameRendering {
+    static func run(arguments: [String]) throws {
+        guard arguments.count >= 4, arguments.first == "--render-settings-frames" else { throw SettingsFrameError.invalidArguments }
+        let directory = URL(fileURLWithPath: arguments[1], isDirectory: true)
+        var theme: String?
+        var topic: String?
+        var index = 2
+        while index < arguments.count {
+            guard index + 1 < arguments.count else { throw SettingsFrameError.invalidArguments }
+            let value = arguments[index + 1]
+            switch arguments[index] {
+            case "--appearance":
+                guard theme == nil, ["light", "dark"].contains(value) else { throw SettingsFrameError.invalidArguments }
+                theme = value
+            case "--topic":
+                guard topic == nil, !value.isEmpty,
+                      value.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 95].contains($0) }) else { throw SettingsFrameError.invalidArguments }
+                topic = value
+            default: throw SettingsFrameError.invalidArguments
+            }
+            index += 2
+        }
+        guard let theme, let appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua) else { throw SettingsFrameError.invalidArguments }
+        NSApp.setActivationPolicy(.accessory)
+        NSApp.appearance = appearance
+        let defaults = SettingsFrameDefaults()
+        let settings = HomyakSettings(defaults: defaults)
+        settings.layoutVocabulary.add("учебное", action: .keep)
+        settings.layoutVocabulary.add("sample", action: .convert)
+        defer { settings.layoutVocabulary.flush() }
+        let store = try ClipStore(path: ":memory:", cipher: HistoryCipher(key: Data(repeating: 7, count: 32)))
+        try store.saveSnippet(title: "Ответ коллеге", text: "Спасибо, посмотрю сегодня.", hotkey: nil, now: 1_800_000_000)
+        try store.saveSnippet(title: "Встреча", text: "Предлагаю обсудить на встрече.", hotkey: nil, now: 1_800_000_001)
+        let hotkeys = HotkeyCenter(register: { _ in true }, unregister: { _ in })
+        let clipboard = ClipboardModule(settings: settings, store: store, allowsGlobalHotkeys: false, observesPasteboard: false, hotkeys: hotkeys)
+        clipboard.model.snippets = try store.snippets()
+        let updates = UpdatePreferences(defaults: defaults)
+        updates.status = "Установлена последняя версия"
+        let view = SettingsView(settings: settings, clipboard: clipboard, applications: [:], permissionState: {
+            SettingsPermissionState(screenCapture: true, inputMonitoring: false, accessibility: false)
+        }, brathPreferences: BrathPreferences(defaults: defaults), updates: updates, loginState: {
+            SettingsLoginState(isEnabled: true, statusText: "Запуск при входе и восстановление после падения включены.")
+        }, version: "0.3.11")
+        let window = SettingsFrameWindow(contentRect: view.bounds, styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance
+        window.contentView = view
+        window.becomeKey()
+        window.becomeMain()
+        defer { window.orderOut(nil); window.close() }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var texts: [String: [String]] = [:]
+        var geometry: [String: [String: Any]] = [:]
+        func record(_ name: String, captured: NSView, mode: String, pixels: [Int]) {
+            texts[name] = descendants(captured).compactMap(controlText).filter { !$0.isEmpty }
+            geometry[name] = ["mode": mode, "scale": 2, "pixels": pixels,
+                              "points": [captured.bounds.width, captured.bounds.height],
+                              "controls": descendants(captured).filter { !$0.isHiddenOrHasHiddenAncestor && $0 is NSControl }.map { child in
+                let rect = child.convert(child.bounds, to: captured)
+                return ["id": child.identifier?.rawValue ?? "", "class": String(describing: type(of: child)),
+                        "text": controlText(child) ?? "", "rect": [rect.minX, captured.bounds.maxY - rect.maxY, rect.width, rect.height],
+                        "fontSize": (child as? NSControl)?.font?.pointSize ?? 0] as [String: Any]
+            }]
+        }
+        for section in SettingsView.sections {
+            view.selectSection(section.0)
+            settle(view)
+            let captured = window.contentView?.superview ?? view
+            let name = section.0
+            let pixels = try captureView(captured, to: directory.appendingPathComponent(name + ".png"))
+            record(name, captured: captured, mode: "offscreen-appkit", pixels: pixels)
+        }
+        if let topic {
+            var button: NSButton?
+            for section in SettingsView.sections {
+                view.selectSection(section.0)
+                settle(view)
+                if let found = descendants(view).compactMap({ $0 as? NSButton }).first(where: { $0.identifier?.rawValue == "settingsHelp." + topic }) {
+                    button = found
+                    break
+                }
+            }
+            guard let button else { throw SettingsFrameError.topicMissing(topic) }
+            // A native popover needs a visible anchor. This is our isolated window only;
+            // do not activate the application or make the window key.
+            if let screen = NSScreen.main {
+                window.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - window.frame.width / 2,
+                                              y: screen.visibleFrame.midY - window.frame.height / 2))
+            }
+            window.orderFront(nil)
+            settle(view)
+            let priorWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
+            button.performClick(nil)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            guard let popover = NSApp.windows.first(where: { !priorWindows.contains(ObjectIdentifier($0)) && $0.isVisible && $0.contentView != nil }) else {
+                throw SettingsFrameError.popoverMissing(topic)
+            }
+            defer { popover.orderOut(nil) }
+            let contextName = "context-" + topic
+            let contextPixels = try captureNativeWindow(window, to: directory.appendingPathComponent(contextName + ".png"))
+            record(contextName, captured: window.contentView?.superview ?? view, mode: "native-window", pixels: contextPixels)
+            let name = "help-" + topic
+            let pixels = try captureNativeWindow(popover, to: directory.appendingPathComponent(name + ".png"))
+            record(name, captured: popover.contentView?.superview ?? popover.contentView!, mode: "native-window", pixels: pixels)
+        }
+        for (name, value) in [("texts.json", texts as Any), ("geometry.json", geometry as Any),
+                              ("manifest.json", ["appearance": theme, "scale": 2, "fixture": "isolated-settings", "topic": topic ?? ""] as [String: Any])] {
+            try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]).write(to: directory.appendingPathComponent(name), options: .atomic)
+        }
+    }
+
+    private static func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+
+    private static func controlText(_ view: NSView) -> String? {
+        guard !view.isHiddenOrHasHiddenAncestor else { return nil }
+        if let popup = view as? NSPopUpButton { return popup.titleOfSelectedItem }
+        if let text = view as? NSTextField { return text.stringValue }
+        if let button = view as? NSButton { return button.title }
+        return nil
+    }
+
+    private static func settle(_ view: NSView) {
+        view.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        descendants(view).forEach { $0.needsDisplay = true }
+        view.displayIfNeeded()
+    }
+
+    private static func captureView(_ view: NSView, to url: URL) throws -> [Int] {
+        let width = Int((view.bounds.width * 2).rounded()), height = Int((view.bounds.height * 2).rounded())
+        guard let raw = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let bitmap = raw.retagging(with: .sRGB) else { throw SettingsFrameError.bitmap }
+        bitmap.size = view.bounds.size
+        guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else { throw SettingsFrameError.bitmap }
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            context.cgContext.setAllowsFontSmoothing(false)
+            context.cgContext.setShouldSmoothFonts(false)
+            view.displayIgnoringOpacity(view.bounds, in: context)
+        }
+        guard let png = bitmap.representation(using: .png, properties: [:]) else { throw SettingsFrameError.bitmap }
+        try png.write(to: url, options: .atomic)
+        return [width, height]
+    }
+
+    private static func captureNativeWindow(_ window: NSWindow, to url: URL) throws -> [Int] {
+        guard NSApp.windows.contains(where: { $0 === window }), window.isVisible, window.windowNumber > 0 else { throw SettingsFrameError.popoverMissing("window") }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-o", "-l", String(window.windowNumber), url.path]
+        let errors = Pipe()
+        process.standardError = errors
+        try process.run()
+        process.waitUntilExit()
+        let errorText = String(data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        guard process.terminationStatus == 0, let bitmap = NSBitmapImageRep(data: try Data(contentsOf: url)) else { throw SettingsFrameError.captureFailed(errorText) }
+        let scale = CGFloat(bitmap.pixelsWide) / window.frame.width
+        guard abs(scale - 2) < 0.02, abs(CGFloat(bitmap.pixelsHigh) / window.frame.height - 2) < 0.02 else { throw SettingsFrameError.nativeScale(scale) }
+        return [bitmap.pixelsWide, bitmap.pixelsHigh]
+    }
+}
