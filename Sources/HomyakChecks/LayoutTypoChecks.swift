@@ -71,6 +71,35 @@ func layoutTypoChecks(table: LayoutTable) throws {
     for (input, word) in [("Олжно", "должно"), ("Завтр", "завтра")] {
         expectEqual(try result(input, words: [word]).word, nil)
     }
+    for (input, expected) in [("СНачала", "Сначала"), ("НЕт", "Нет"), ("МОсква", "Москва"), ("ЮТуб", "Ютуб")] {
+        expectEqual(try result(input, words: [expected]).word, expected)
+    }
+    for input in ["ВКонтакте", "МВт", "РУз"] {
+        check(try result(input, words: [String(input.prefix(1)) + input.dropFirst().lowercased()]).word == nil, input)
+    }
+    expectEqual(try result("СНачала", words: ["сначала"]).word, nil)
+    expectEqual(try result("ПДн", words: []).word, nil)
+    expectEqual(try result("СНачала", words: ["Сначала"], enabled: false).word, nil)
+    expectEqual(try result("СНачала", words: ["Сначала"], rule: .keep).word, nil)
+    expectEqual(try result("СНачала", words: ["Сначала"], layoutConverted: true).word, nil)
+    expectEqual(try result("СНАЧАЛА", words: ["сначала"]).word, nil)
+    expectEqual(try result("СНачалб", words: ["сначала", "Сначала"]).word, nil)
+    expectEqual(LayoutTypoFix.replacement(try strokes("СНачала"), current: .russian, table: table, enabled: true, deadline: 1, now: { 0 }) { _, _ in nil }.strokes, nil)
+    var capitalsClock: TimeInterval = 0
+    expectEqual(LayoutTypoFix.replacement(try strokes("СНачала"), current: .russian, table: table, enabled: true, deadline: 1, now: { capitalsClock }) { _, _ in
+        capitalsClock = 2
+        return true
+    }.strokes, nil)
+    let capitals = try strokes("СНачала")
+    var capitalsPlan = LayoutCorrection(word: capitals, boundary: LayoutReplayStroke(LayoutStroke(49)), now: 0)
+    capitalsPlan.fixTypo(with: try require(LayoutTypoFix.replacement(capitals, current: .russian, table: table, enabled: true, deadline: 1, now: { 0 }) { text, _ in text == "Сначала" }.strokes))
+    var capitalsText = "СНачала "
+    check(capitalsPlan.release(now: 0.04))
+    check(capitalsPlan.perform(table: table, target: .russian, select: { false }, send: { item in
+        if item.stroke.code == 51 { capitalsText.removeLast() } else { capitalsText += item.text ?? table.string([item.stroke], in: .russian) }
+        return true
+    }))
+    expectEqual(capitalsText, "Сначала ")
     expectEqual(try result("проверть", words: ["проверить", "проверять"]).word, nil)
     expectEqual(try result("проверть", words: ["проверить", "проверять"]).rejection, .typoAmbiguous)
     expectEqual(try result("словарб", words: ["словарь", "словарю"]).word, nil)

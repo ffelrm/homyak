@@ -52,8 +52,12 @@ public enum LayoutTypoFix {
               (2...64).contains(strokes.count), strokes.allSatisfy({ !$0.keepsQuote }) else { return nil }
         let text = table.string(strokes, in: current)
         guard !LayoutTypoTerms.exactMatch(text), text.count == strokes.count, text.unicodeScalars.allSatisfy({ russianLetter(String($0).lowercased()) }),
-              text == text.lowercased() || text == text.uppercased() || text.dropFirst() == text.dropFirst().lowercased() else { return nil }
+              text == text.lowercased() || text == text.uppercased() || text.dropFirst() == text.dropFirst().lowercased() || initialCapitals(text) else { return nil }
         return LayoutCandidate(original: text.lowercased(), alternate: table.string(strokes, in: current.other).lowercased(), language: current)
+    }
+    public static func initialCapitals(_ text: String) -> Bool {
+        let letters = Array(text)
+        return letters.count >= 3 && letters[0].isUppercase && letters[1].isUppercase && letters.dropFirst(2).allSatisfy { $0.isLowercase }
     }
     public static func replacement(_ strokes: [LayoutStroke], current: LayoutLanguage, table: LayoutTable, enabled: Bool,
                                    layoutConverted: Bool = false, allowInsertion: Bool = true, prepareInsertion: (() -> TimeInterval?)? = nil, rule: LayoutRuleAction? = nil, lexicon: LayoutLexicon = LayoutLexicon(url: nil), deadline: TimeInterval,
@@ -81,6 +85,13 @@ public enum LayoutTypoFix {
             return time < deadline || prepareReleasedSearch()
         }
         guard withinDeadline() else { return (nil, nil) }
+        let typed = table.string(strokes, in: current)
+        if initialCapitals(typed) {
+            guard !LayoutTypoTerms.keepsCapitals(typed), known(String(typed.prefix(1)) + typed.dropFirst().lowercased(), .russian) == true, withinDeadline() else { return (nil, nil) }
+            var fixed = strokes
+            fixed[1] = LayoutStroke(strokes[1].code)
+            return (fixed, nil)
+        }
         func isKnown(_ text: String) -> Bool? {
             lexicon.contains(text, language: .russian) ? true : known(text, .russian)
         }
