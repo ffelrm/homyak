@@ -11,6 +11,7 @@ MOCK = r'''
 import json
 import os
 from pathlib import Path
+import plistlib
 import sys
 name = Path(sys.argv[0]).name
 root = Path(os.environ["INSTALL_FIXTURE"])
@@ -20,14 +21,26 @@ s["events"].append(name + " " + " ".join(sys.argv[1:]))
 result = 0
 dest = root / "destination" / s["install_name"]
 target = root / "destination" / "Hamster.app"
+latest = s.get("latest", "new")
+def foreign_now(moment):
+    if s.get("foreign_when") == moment:
+        (target / "Contents").mkdir(parents=True)
+        (target / "keep").touch()
+        (target / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.example.hamster"}))
 if name == "curl":
-    assert "https://github.com/ffelrm/homyak/releases/latest/download/Hamster.zip" in sys.argv
-    Path(sys.argv[sys.argv.index("-o") + 1]).touch()
+    foreign_now("curl")
+    url = next(arg for arg in sys.argv if arg.startswith("https://"))
+    assert url in {"https://github.com/ffelrm/homyak/releases/latest/download/Hamster.zip", "https://github.com/ffelrm/homyak/releases/latest/download/Homyak.zip"}, url
+    if (latest == "new") != url.endswith("/Hamster.zip") or latest == "none":
+        print("curl: (22) The requested URL returned error: 404", file=sys.stderr)
+        result = 22
+    else:
+        Path(sys.argv[sys.argv.index("-o") + 1]).touch()
 elif name == "ditto":
     if "-x" in sys.argv:
-        (Path(sys.argv[-1]) / "Hamster.app").mkdir(parents=True)
+        (Path(sys.argv[-1]) / ("Homyak.app" if latest == "old" else "Hamster.app")).mkdir(parents=True)
     else:
-        assert Path(sys.argv[-2]).name == "Hamster.app", sys.argv
+        assert Path(sys.argv[-2]).name == ("Homyak.app" if latest == "old" else "Hamster.app"), sys.argv
         assert Path(sys.argv[-1]) == target, sys.argv
         assert not s["loaded"] and not s["main"] and not s["helper"], s
         target.mkdir(parents=True)
@@ -97,6 +110,7 @@ elif name == "launchctl":
             print("\tprogram = " + ('"' + program + '"' if s["mode"] == "quoted-program" else program))
     elif sys.argv[1] == "bootout":
         assert not s["main"]
+        foreign_now("bootout")
         if s["mode"] == "bootout-refused":
             result = 1
         else:
@@ -159,6 +173,10 @@ SCENARIOS += [("success", dict(both=True), "Pult.app", True)]
 SCENARIOS += [("success", dict(both_ours=True), "Pult.app", True)]
 SCENARIOS += [("not-running", dict(loaded=False, main=False, helper=False), "Hamster.app", False)]
 SCENARIOS += [("foreign-target", dict(foreign_target=kind), "Homyak.app", True) for kind in ["other-id", "no-plist", "file", "symlink"]]
+SCENARIOS += [("foreign-race", dict(foreign_when=moment), "Homyak.app", True) for moment in ["curl", "bootout"]]
+SCENARIOS += [("success", dict(latest="old"), name, True) for name in ["Pult.app", "Homyak.app"]]
+SCENARIOS += [("not-running", dict(loaded=False, main=False, helper=False, latest="old"), "Homyak.app", False)]
+SCENARIOS += [("no-archive", dict(latest="none"), "Homyak.app", True)]
 for mode, overrides, install_name, existing in SCENARIOS:
     with tempfile.TemporaryDirectory(prefix="homyak-install-") as temporary:
         fixture = Path(temporary)
@@ -217,7 +235,7 @@ for mode, overrides, install_name, existing in SCENARIOS:
             assert (old / "old").exists()
             if mode not in {"quit-refused", "bootout-refused"}:
                 assert run.stderr.strip(), (mode, run)
-            if mode not in {"quit-refused", "bootout-refused", "stuck-helper", "unresolved-helper", "unresolved-brath", "stuck-main"}:
+            if mode not in {"quit-refused", "bootout-refused", "stuck-helper", "unresolved-helper", "unresolved-brath", "stuck-main"} and overrides.get("foreign_when") != "bootout":
                 assert not any("bootout" in event for event in final["events"]), final
         if overrides.get("both"):
             assert (old.parent / "Homyak.app/keep").exists(), final
@@ -232,6 +250,20 @@ for mode, overrides, install_name, existing in SCENARIOS:
                 assert target.read_text() == "keep"
             else:
                 assert target.is_symlink() and (fixture / "elsewhere/Contents/Info.plist").exists()
+        if mode == "foreign-race":
+            assert "другая программа Hamster.app" in run.stderr, run.stderr
+            assert (target / "keep").exists() and (target / "Contents/Info.plist").exists(), final
+            if overrides["foreign_when"] == "curl":
+                assert not any(event.split()[0] in {"osascript", "launchctl"} for event in final["events"]), final
+            else:
+                assert any(event.startswith("launchctl bootout") for event in final["events"]), final
+        curls = [next(word for word in event.split() if word.startswith("https://")) for event in final["events"] if event.startswith("curl ")]
+        if overrides.get("latest") in {"old", "none"}:
+            assert [url.rsplit("/", 1)[1] for url in curls] == ["Hamster.zip", "Homyak.zip"], curls
+        elif curls:
+            assert [url.rsplit("/", 1)[1] for url in curls] == ["Hamster.zip"], curls
+        if mode == "no-archive":
+            assert not any(event.split()[0] in {"osascript", "launchctl"} for event in final["events"]), final
         if mode == "foreign-process":
             assert not any(event.startswith("osascript") for event in final["events"]), final
         if mode == "ps-check-error":

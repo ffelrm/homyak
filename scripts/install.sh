@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 URL="${HOMYAK_ZIP_URL:-https://github.com/ffelrm/homyak/releases/latest/download/Hamster.zip}"
+PREVIOUS_URL="https://github.com/ffelrm/homyak/releases/latest/download/Homyak.zip"
 NAMES="Hamster.app Homyak.app Pult.app"
 ours() {
   [ -d "$1" ] && [ ! -L "$1" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null)" = local.pult ]
@@ -24,10 +25,13 @@ else
   DEST="$HOME/Applications"
 fi
 APP="$DEST/Hamster.app"
-if { [ -e "$APP" ] || [ -L "$APP" ]; } && ! ours "$APP"; then
-  echo "В папке $DEST уже есть другая программа Hamster.app. Переименуйте или уберите её и повторите установку." >&2
-  exit 1
-fi
+refuse_foreign() {
+  if { [ -e "$APP" ] || [ -L "$APP" ]; } && ! ours "$APP"; then
+    echo "В папке $DEST уже есть другая программа Hamster.app. Переименуйте или уберите её и повторите установку." >&2
+    exit 1
+  fi
+}
+refuse_foreign
 main_program() {
   local NAME
   for NAME in $NAMES; do
@@ -40,9 +44,15 @@ main_program() {
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 echo "Скачиваю Хомяка…"
-curl --max-time 120 -fL --progress-bar "$URL" -o "$TMP/Hamster.zip"
-ditto -x -k "$TMP/Hamster.zip" "$TMP/unpacked"
-codesign --verify --strict --deep "$TMP/unpacked/Hamster.app"
+if ! curl --max-time 120 -fL --progress-bar "$URL" -o "$TMP/app.zip"; then
+  [ -z "${HOMYAK_ZIP_URL:-}" ] || exit 1
+  curl --max-time 120 -fL --progress-bar "$PREVIOUS_URL" -o "$TMP/app.zip"
+fi
+ditto -x -k "$TMP/app.zip" "$TMP/unpacked"
+SOURCE="$TMP/unpacked/Hamster.app"
+[ -d "$SOURCE" ] || SOURCE="$TMP/unpacked/Homyak.app"
+codesign --verify --strict --deep "$SOURCE"
+refuse_foreign
 CURRENT_UID="$(id -u)"
 process_path() {
   local FILES RECORD MATCH=""
@@ -136,8 +146,9 @@ if [ "$SERVICE_LOADED" = 1 ]; then
 fi
 wait_for_bundle all
 mkdir -p "$DEST"
+refuse_foreign
 rm -rf "$APP"
-ditto "$TMP/unpacked/Hamster.app" "$APP"
+ditto "$SOURCE" "$APP"
 for NAME in Homyak.app Pult.app; do
   OLD="$DEST/$NAME"
   if ours "$OLD"; then
