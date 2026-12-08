@@ -59,6 +59,12 @@ public enum LayoutTypoFix {
         let letters = Array(text)
         return letters.count >= 3 && letters[0].isUppercase && letters[1].isUppercase && letters.dropFirst(2).allSatisfy { $0.isLowercase }
     }
+    public static func reflexiveStem(_ word: String) -> String? {
+        guard word.count >= 5, word.hasSuffix("ся") || word.hasSuffix("сь") else { return nil }
+        let stem = String(word.dropLast(2))
+        guard let last = stem.last, "аеёиоуыэюя".contains(last) == word.hasSuffix("сь") else { return nil }
+        return stem
+    }
     public static func replacement(_ strokes: [LayoutStroke], current: LayoutLanguage, table: LayoutTable, enabled: Bool,
                                    layoutConverted: Bool = false, allowInsertion: Bool = true, prepareInsertion: (() -> TimeInterval?)? = nil, rule: LayoutRuleAction? = nil, lexicon: LayoutLexicon = LayoutLexicon(url: nil), deadline: TimeInterval,
                                    now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
@@ -100,6 +106,10 @@ public enum LayoutTypoFix {
         if !originalKnown {
             guard let capitalizedKnown = isKnown(candidate.original.prefix(1).uppercased() + candidate.original.dropFirst()), withinDeadline() else { return (nil, nil) }
             originalKnown = capitalizedKnown
+        }
+        if !originalKnown, let stem = reflexiveStem(candidate.original) {
+            guard let stemKnown = isKnown(stem), withinDeadline() else { return (nil, nil) }
+            if stemKnown { return (nil, nil) }
         }
         let confusion = originalKnown && !lexicon.isEmpty && lexicon.frequency(candidate.original, language: .russian) == 0
         let shortUnknown = !originalKnown && strokes.count < 4 && !lexicon.isEmpty
