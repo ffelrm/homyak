@@ -479,6 +479,9 @@ private final class PreviewRequests: @unchecked Sendable {
     private var contentHeight: NSLayoutConstraint!
     private var fitting = false
     private var displayedTab: HistoryTab = .recent
+    private var displayedNearbyID: Int64?
+    var rowKeysForRendering: [String] { rows.map(\.key) }
+    var selectedRowKeysForRendering: [String] { table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].key : nil } }
     private var listBottom: NSLayoutConstraint!
     var visibleFrameForRendering: CGRect?
     var rendersOffscreen = false
@@ -827,7 +830,7 @@ private final class PreviewRequests: @unchecked Sendable {
         let code = Int(event.keyCode)
         let combo = KeyCombo(event: event)
         if combo == settings.screenshotHotkey || combo == settings.clipboardHotkey || combo == settings.layoutCaseHotkey || model.snippets.contains(where: { $0.hotkey == combo }) { return false }
-        if code == kVK_Escape { orderOut(nil); return true }
+        if code == kVK_Escape { cancel(); return true }
         if code == kVK_Tab, flags.intersection([.command, .control, .option]).isEmpty,
            firstResponder === table || firstResponder === search || (search.currentEditor() != nil && firstResponder === search.currentEditor()) {
             switchToOtherTab()
@@ -852,6 +855,7 @@ private final class PreviewRequests: @unchecked Sendable {
                     if table.selectedRowIndexes.count == 1, let record = selectedRecord, actionAllowed(action, record: record) { self.action(action, record) }; return true
                 }
             }
+            if code == kVK_ANSI_R || key == "r" { showNearbySelected(); return true }
         }
         if code == kVK_Return { insert(textOnly: flags.contains(.shift)); return true }
         if firstResponder === table { return false }
@@ -887,10 +891,19 @@ private final class PreviewRequests: @unchecked Sendable {
         case #selector(NSResponder.moveUpAndModifySelection(_:)): navigate(-1, extending: true); return true
         case #selector(NSResponder.moveDownAndModifySelection(_:)): navigate(1, extending: true); return true
         case #selector(NSResponder.insertNewline(_:)): insert(); return true
-        case #selector(NSResponder.cancelOperation(_:)): orderOut(nil); return true
+        case #selector(NSResponder.cancelOperation(_:)): cancel(); return true
         case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)): switchToOtherTab(); return true
         default: return false
         }
+    }
+
+    private func cancel() {
+        if model.nearbyID != nil { model.closeNearby() } else { orderOut(nil) }
+    }
+
+    private func showNearbySelected() {
+        guard table.selectedRowIndexes.count == 1, let record = selectedRecord else { return }
+        model.showNearby(record.id)
     }
 
     private func navigate(_ delta: Int, extending: Bool = false) {
@@ -915,23 +928,35 @@ private final class PreviewRequests: @unchecked Sendable {
         tabs.selectedTab = model.tab
         let pinnedCount = model.pinnedCount
         tabs.updatePinnedCount(pinnedCount)
-        let clips = model.filtered
-        let snippets = model.filteredSnippets
         let searching = !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let shown = Set(clips.map(\.id))
-        let pinnedMatches = searching && model.tab == .recent ? model.matchingRecords(in: .pinned).filter { !shown.contains($0.id) } : []
-        rows = snippets.isEmpty ? [] : [.heading("Шаблоны")] + snippets.map { .snippet($0) }
-        if !pinnedMatches.isEmpty { rows += [.heading("Закреплённые")] + pinnedMatches.map { .clip($0) } }
-        if !rows.isEmpty, !clips.isEmpty { rows.append(.heading("История")) }
-        rows += clips.map { .clip($0) }
+        let nearby = model.nearbyRecords
+        let changedNearby = displayedNearbyID != model.nearbyID
+        displayedNearbyID = model.nearbyID
+        if let nearby {
+            rows = [.heading("Скопировано рядом")] + nearby.map { .clip($0) }
+        } else {
+            let clips = model.filtered
+            let snippets = model.filteredSnippets
+            let shown = Set(clips.map(\.id))
+            let pinnedMatches = searching && model.tab == .recent ? model.matchingRecords(in: .pinned).filter { !shown.contains($0.id) } : []
+            rows = snippets.isEmpty ? [] : [.heading("Шаблоны")] + snippets.map { .snippet($0) }
+            if !pinnedMatches.isEmpty { rows += [.heading("Закреплённые")] + pinnedMatches.map { .clip($0) } }
+            if !rows.isEmpty, !clips.isEmpty { rows.append(.heading("История")) }
+            rows += clips.map { .clip($0) }
+        }
         refreshing = true
         table.reloadData()
-        let restored = IndexSet(rows.indices.filter { rows[$0].selectable && previous.contains(rows[$0].key) })
+        let anchor = changedNearby ? model.nearbyID.flatMap { id in rows.firstIndex { $0.key == "c:\(id)" } } : nil
+        let restored = anchor.map { IndexSet(integer: $0) } ?? IndexSet(rows.indices.filter { rows[$0].selectable && previous.contains(rows[$0].key) })
         if !restored.isEmpty { table.selectRowIndexes(restored, byExtendingSelection: false) }
         else if let first = rows.indices.first(where: { rows[$0].selectable }) { table.selectRowIndexes(IndexSet(integer: first), byExtendingSelection: false) }
         refreshing = false
         if changedTab, let first = rows.indices.first(where: { rows[$0].selectable }) { table.scrollRowToVisible(first) }
-        let otherCount = searching && model.tab == .pinned ? model.matchingRecords(in: .recent).count : 0
+        if changedNearby, table.selectedRow >= 0 {
+            if anchor != nil { table.scrollRowToVisible(0) }
+            table.scrollRowToVisible(table.selectedRow)
+        }
+        let otherCount = searching && model.tab == .pinned && nearby == nil ? model.matchingRecords(in: .recent).count : 0
         otherTabResult.isHidden = otherCount == 0
         otherTabResult.title = "Найдено в «Недавних»: \(otherCount)"
         listBottom.constant = otherCount == 0 ? -4 : -32
@@ -1052,7 +1077,7 @@ private final class PreviewRequests: @unchecked Sendable {
                 title = host + url.percentEncodedPath
             }
             cell.setTitle(historySearchTitle(String(title.prefix(4000)), query: model.query), query: model.query)
-            let copiedAt = historyTimeText(Date(timeIntervalSince1970: record.used))
+            let copiedAt = historyTimeText(Date(timeIntervalSince1970: model.nearbyID == nil ? record.used : record.created))
             cell.detail.stringValue = model.isPendingUnpin(record) ? "Откреплено · \(copiedAt)" : copiedAt
             cell.type.image = typeSymbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
             cell.type.isHidden = cell.type.image == nil
@@ -1094,6 +1119,9 @@ private final class PreviewRequests: @unchecked Sendable {
         if table.selectedRowIndexes.count == 1, let record = selectedRecord, record.expires == nil {
             add(model.isPinned(record) ? "Открепить" : "Закрепить", key: "p", modifiers: [.command], tag: 5)
         }
+        if table.selectedRowIndexes.count == 1, selectedRecord != nil {
+            add("Показать рядом", key: "r", modifiers: [.command], tag: 9)
+        }
         if table.selectedRowIndexes.count == 1, let record = selectedRecord {
             for (title, key, tag, action) in [("Исправить раскладку", "l", 0, ClipboardAction.layout), ("Убрать метки отслеживания", "u", 1, .cleanLink), ("Текст с картинки", "t", 2, .recognizeText)] where actionAllowed(action, record: record) {
                 add(title, key: key, modifiers: [.command], tag: tag)
@@ -1117,6 +1145,7 @@ private final class PreviewRequests: @unchecked Sendable {
         if sender.tag == 3 { insert(); return }
         if sender.tag == 6 { insert(textOnly: true); return }
         if sender.tag == 7 { copySelection(selectedValues); return }
+        if sender.tag == 9 { showNearbySelected(); return }
         if sender.tag == 8 {
             deleteValues(selectedValues)
             return

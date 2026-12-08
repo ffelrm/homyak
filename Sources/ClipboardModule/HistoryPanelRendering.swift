@@ -48,5 +48,7 @@ public func historyPanelSize(visibleFrame: CGRect) -> CGSize {
     public func resetForOpening() { panel.resetForOpening() }
     public func select(ids: [Int64]) { panel.selectRecords(ids: ids) }
     public func rowMenu() -> NSMenu? { panel.rowMenu() }
+    public var rowKeys: [String] { panel.rowKeysForRendering }
+    public var selectedRowKeys: [String] { panel.selectedRowKeysForRendering }
     @discardableResult public func handleKeyEvent(_ event: NSEvent) -> Bool { panel.handle(event) }
 }

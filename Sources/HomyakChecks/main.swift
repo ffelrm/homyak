@@ -59,6 +59,7 @@ MainActor.assumeIsolated {
         "--settings-frame-checks": [("settings frames", settingsFrameChecks)],
         "--lifecycle-checks": [("lifecycle", lifecycleChecks)],
         "--history-search-checks": [("history tabs", historyTabChecks), ("history preview", historyPreviewChecks)],
+        "--history-nearby-checks": [("history nearby", historyNearbyChecks)],
         "--clipboard-snippet-checks": [("hotkeys", reviewHotkeyRegressions), ("snippet conflicts", reviewSnippetSaveConflicts), ("snippets", snippetChecks)]
     ]
     if let flag = CommandLine.arguments.dropFirst().first, let suites = focusedSuites[flag] {
@@ -162,6 +163,7 @@ MainActor.assumeIsolated {
         ("round4 deletion paths", round4DeletionPaths), ("round4 busy deletion", round4BusyDeletion), ("round4 guards", round4Guards), ("round4 snapshots", round4Snapshots), ("round4 duplicates", round4Duplicates), ("round4 physical deletion", round4PhysicalDeletion),
         ("history panel", historyPanelChecks),
         ("history interactions", historyInteractionChecks),
+        ("history nearby", historyNearbyChecks),
         ("history retention", historyRetentionChecks),
         ("history tabs", historyTabChecks),
         ("history capsule tabs and opaque background", historyCapsuleTabChecks),

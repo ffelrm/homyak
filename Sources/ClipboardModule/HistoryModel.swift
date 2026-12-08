@@ -15,6 +15,7 @@ public enum HistoryTab: Int, Sendable {
             let identities = Set(records.map(\.identity))
             presentationTabs = presentationTabs.filter { identities.contains($0.key) }
             pendingPins = pendingPins.filter { identities.contains($0.key) }
+            if let nearbyID, !records.contains(where: { $0.id == nearbyID }) { self.nearbyID = nil }
             clampSelection()
             onChange?()
         }
@@ -22,11 +23,15 @@ public enum HistoryTab: Int, Sendable {
     @Published public var snippets: [Snippet] = [] { didSet { onSnippetsChange?(); onChange?() } }
     var onSnippetsChange: (() -> Void)?
     @Published public var query = "" {
-        didSet { selectedIndex = 0; onChange?() }
+        didSet { selectedIndex = 0; nearbyID = nil; onChange?() }
     }
     @Published public var selectedIndex = 0
     @Published public var tab: HistoryTab = .recent {
-        didSet { selectedIndex = 0; onChange?() }
+        didSet { selectedIndex = 0; nearbyID = nil; onChange?() }
+    }
+    public static let nearbyRadius = 5
+    @Published public private(set) var nearbyID: Int64? {
+        didSet { if nearbyID != oldValue { onChange?() } }
     }
     var onChange: (() -> Void)?
     var onFailure: (() -> Void)?
@@ -126,6 +131,24 @@ public enum HistoryTab: Int, Sendable {
             return $0.id > $1.id
         }
     }
+
+    public var nearbyRecords: [ClipRecord]? {
+        guard let nearbyID else { return nil }
+        let now = Date().timeIntervalSince1970
+        let timeline = records.filter { $0.expires == nil || $0.expires! > now }.sorted {
+            if $0.created != $1.created { return $0.created > $1.created }
+            return $0.id > $1.id
+        }
+        guard let index = timeline.firstIndex(where: { $0.id == nearbyID }) else { return nil }
+        return Array(timeline[max(0, index - Self.nearbyRadius)...min(timeline.count - 1, index + Self.nearbyRadius)])
+    }
+
+    public func showNearby(_ id: Int64) {
+        guard records.contains(where: { $0.id == id }) else { return }
+        nearbyID = id
+    }
+
+    public func closeNearby() { nearbyID = nil }
 
     public var filteredSnippets: [Snippet] {
         let words = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
