@@ -198,7 +198,7 @@ def appcast(plist, archive, signature, notes, output):
     ET.SubElement(item, f"{{{SPARKLE}}}shortVersionString").text = version
     ET.SubElement(item, f"{{{SPARKLE}}}minimumSystemVersion").text = values["LSMinimumSystemVersion"]
     ET.SubElement(item, "enclosure", {
-        "url": f"https://github.com/ffelrm/homyak/releases/download/v{version}/Homyak.zip",
+        "url": f"https://github.com/ffelrm/homyak/releases/download/v{version}/Hamster.zip",
         "length": str(Path(archive).stat().st_size), "type": "application/octet-stream",
         f"{{{SPARKLE}}}edSignature": signature,
     })

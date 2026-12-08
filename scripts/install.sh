@@ -1,25 +1,41 @@
 #!/bin/bash
 set -euo pipefail
-URL="${HOMYAK_ZIP_URL:-https://github.com/ffelrm/homyak/releases/latest/download/Homyak.zip}"
+URL="${HOMYAK_ZIP_URL:-https://github.com/ffelrm/homyak/releases/latest/download/Hamster.zip}"
+NAMES="Hamster.app Homyak.app Pult.app"
+installed_in() {
+  local NAME
+  for NAME in $NAMES; do
+    if [ -d "$1/$NAME" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
 if [ -n "${HOMYAK_DEST:-}" ]; then
   DEST="$HOMYAK_DEST"
-elif [ -d "$HOME/Applications/Pult.app" ] || [ -d "$HOME/Applications/Homyak.app" ]; then
+elif installed_in "$HOME/Applications"; then
   DEST="$HOME/Applications"
-elif [ -d /Applications/Pult.app ] || [ -d /Applications/Homyak.app ] || [ -w /Applications ]; then
+elif installed_in /Applications || [ -w /Applications ]; then
   DEST="/Applications"
 else
   DEST="$HOME/Applications"
 fi
-APP="$DEST/Homyak.app"
-if [ -d "$DEST/Pult.app" ]; then
-  APP="$DEST/Pult.app"
-fi
+APP="$DEST/Hamster.app"
+main_program() {
+  local NAME
+  for NAME in $NAMES; do
+    if [ "$1" = "$DEST/$NAME/Contents/MacOS/Pult" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 echo "Скачиваю Хомяка…"
-curl --max-time 120 -fL --progress-bar "$URL" -o "$TMP/Homyak.zip"
-ditto -x -k "$TMP/Homyak.zip" "$TMP/unpacked"
-codesign --verify --strict --deep "$TMP/unpacked/Homyak.app"
+curl --max-time 120 -fL --progress-bar "$URL" -o "$TMP/Hamster.zip"
+ditto -x -k "$TMP/Hamster.zip" "$TMP/unpacked"
+codesign --verify --strict --deep "$TMP/unpacked/Hamster.app"
 CURRENT_UID="$(id -u)"
 process_path() {
   local FILES RECORD MATCH=""
@@ -58,8 +74,8 @@ bundle_pids() {
       Contents/*) continue ;;
     esac
     case "$COMMAND" in
-      "$DEST/Pult.app/Contents/"*|"$DEST/Homyak.app/Contents/"*)
-        if [ "${1:-all}" = all ] || [ "$COMMAND" = "$DEST/Pult.app/Contents/MacOS/Pult" ] || [ "$COMMAND" = "$DEST/Homyak.app/Contents/MacOS/Pult" ]; then
+      "$DEST/Hamster.app/Contents/"*|"$DEST/Homyak.app/Contents/"*|"$DEST/Pult.app/Contents/"*)
+        if [ "${1:-all}" = all ] || main_program "$COMMAND"; then
           echo "$PID"
         fi
         ;;
@@ -98,7 +114,7 @@ if SERVICE_INFO="$(launchctl print "$SERVICE" 2>/dev/null)"; then
       exit 1
     fi
   fi
-  if [ "$PROGRAM" != "$APP/Contents/MacOS/Pult" ]; then
+  if ! main_program "$PROGRAM"; then
     echo "Агент относится к другой копии Хомяка. Укажите её папку через HOMYAK_DEST." >&2
     exit 1
   fi
@@ -114,7 +130,14 @@ fi
 wait_for_bundle all
 mkdir -p "$DEST"
 rm -rf "$APP"
-ditto "$TMP/unpacked/Homyak.app" "$APP"
+ditto "$TMP/unpacked/Hamster.app" "$APP"
+for NAME in Homyak.app Pult.app; do
+  OLD="$DEST/$NAME"
+  if [ -d "$OLD" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$OLD/Contents/Info.plist" 2>/dev/null)" = local.pult ]; then
+    rm -rf "$OLD"
+    echo "Прежняя копия удалена: $OLD"
+  fi
+done
 echo "Хомяк установлен: $APP"
 if [ "${HOMYAK_OPEN:-1}" = 1 ]; then
   open "$APP" --args --login-installed

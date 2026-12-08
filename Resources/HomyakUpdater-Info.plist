@@ -5,13 +5,13 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>ru</string>
 	<key>CFBundleDisplayName</key>
-	<string>Хомяк</string>
+	<string>Hamster</string>
 	<key>CFBundleExecutable</key>
 	<string>HomyakUpdater</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.pult.updater</string>
 	<key>CFBundleName</key>
-	<string>Хомяк</string>
+	<string>Hamster</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

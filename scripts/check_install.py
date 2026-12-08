@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -18,18 +19,19 @@ s = json.loads(state_path.read_text())
 s["events"].append(name + " " + " ".join(sys.argv[1:]))
 result = 0
 dest = root / "destination" / s["install_name"]
+target = root / "destination" / "Hamster.app"
 if name == "curl":
-    assert "https://github.com/ffelrm/homyak/releases/latest/download/Homyak.zip" in sys.argv
+    assert "https://github.com/ffelrm/homyak/releases/latest/download/Hamster.zip" in sys.argv
     Path(sys.argv[sys.argv.index("-o") + 1]).touch()
 elif name == "ditto":
     if "-x" in sys.argv:
-        (Path(sys.argv[-1]) / "Homyak.app").mkdir(parents=True)
+        (Path(sys.argv[-1]) / "Hamster.app").mkdir(parents=True)
     else:
-        assert Path(sys.argv[-2]).name == "Homyak.app", sys.argv
-        assert Path(sys.argv[-1]) == dest, sys.argv
+        assert Path(sys.argv[-2]).name == "Hamster.app", sys.argv
+        assert Path(sys.argv[-1]) == target, sys.argv
         assert not s["loaded"] and not s["main"] and not s["helper"], s
-        dest.mkdir(parents=True)
-        (dest / "new").touch()
+        target.mkdir(parents=True)
+        (target / "new").touch()
         s["copied"] = True
 elif name == "ps":
     if sys.argv[1] == "-p":
@@ -104,7 +106,7 @@ elif name == "launchctl":
     else:
         raise AssertionError(sys.argv)
 elif name == "open":
-    assert s["copied"] and sys.argv[1] == str(dest)
+    assert s["copied"] and sys.argv[1] == str(target)
     s["opened"] = True
 elif name == "id":
     print("501")
@@ -150,10 +152,12 @@ CASES = [
 ]
 SUCCESS = {"success", "not-running", "quoted-program", "relative-ps", "relative-agent", "relative-both", "foreign-process", "unrelated-relative", "relative-brath", "vanished-main", "vanished-helper", "helper-exits-on-bootout"}
 
-SCENARIOS = [(mode, overrides, name, True) for name in ["Pult.app", "Homyak.app"] for mode, overrides in CASES]
+SCENARIOS = [(mode, overrides, name, True) for name in ["Pult.app", "Homyak.app", "Hamster.app"] for mode, overrides in CASES]
 SCENARIOS += [("not-running", dict(loaded=False, main=False, helper=False), "Homyak.app", False)]
 SCENARIOS += [("relative-ps", dict(relative_ps=True, helper_executable="Contents/Helpers/PultUpdater.app/Contents/MacOS/PultUpdater"), "Pult.app", True)]
 SCENARIOS += [("success", dict(both=True), "Pult.app", True)]
+SCENARIOS += [("success", dict(both_ours=True), "Pult.app", True)]
+SCENARIOS += [("not-running", dict(loaded=False, main=False, helper=False), "Hamster.app", False)]
 for mode, overrides, install_name, existing in SCENARIOS:
     with tempfile.TemporaryDirectory(prefix="homyak-install-") as temporary:
         fixture = Path(temporary)
@@ -165,12 +169,17 @@ for mode, overrides, install_name, existing in SCENARIOS:
             path.chmod(0o755)
         old = fixture / "destination" / install_name
         old.parent.mkdir(parents=True)
+        def homyak_bundle(path):
+            (path / "Contents").mkdir(parents=True)
+            (path / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "local.pult"}))
         if existing:
-            old.mkdir()
+            homyak_bundle(old)
             (old / "old").touch()
         if overrides.get("both"):
             (old.parent / "Homyak.app").mkdir()
             (old.parent / "Homyak.app/keep").touch()
+        if overrides.get("both_ours"):
+            homyak_bundle(old.parent / "Homyak.app")
         state = fixture / "state.json"
         initial = dict(mode=mode, install_name=install_name, events=[], loaded=True, main=True, helper=True, foreign_main=False, relative_ps=False, relative_agent=False, extra_processes=[], helper_executable="Contents/Helpers/HomyakUpdater.app/Contents/MacOS/HomyakUpdater", copied=False, opened=False)
         initial.update(overrides)
@@ -182,6 +191,9 @@ for mode, overrides, install_name, existing in SCENARIOS:
         if mode in SUCCESS:
             assert run.returncode == 0 and final["copied"] and final["opened"], (mode, run.stderr, final)
             assert not (old / "old").exists()
+            assert (old.parent / "Hamster.app/new").exists(), final
+            if install_name != "Hamster.app":
+                assert not old.exists(), (mode, install_name)
             if mode == "success":
                 order = [event.split()[0] for event in final["events"]]
                 assert order.index("osascript") < next(i for i, event in enumerate(final["events"]) if event.startswith("launchctl bootout")) < len(order) - 1
@@ -194,6 +206,8 @@ for mode, overrides, install_name, existing in SCENARIOS:
                 assert not any("bootout" in event for event in final["events"]), final
         if overrides.get("both"):
             assert (old.parent / "Homyak.app/keep").exists(), final
+        if overrides.get("both_ours"):
+            assert not (old.parent / "Homyak.app").exists(), final
         if mode == "foreign-process":
             assert not any(event.startswith("osascript") for event in final["events"]), final
         if mode == "ps-check-error":

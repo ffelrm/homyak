@@ -66,8 +66,8 @@ def check_bundle(app):
         (app / "Contents/Helpers/HomyakUpdater.app", "local.pult.updater", "HomyakUpdater"),
     ]:
         info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
-        require(info["CFBundleDisplayName"] == "Хомяк", f"Wrong display name in {bundle}")
-        require(info["CFBundleName"] == "Хомяк", f"Wrong short name in {bundle}")
+        require(info["CFBundleDisplayName"] == "Hamster", f"Wrong display name in {bundle}")
+        require(info["CFBundleName"] == "Hamster", f"Wrong short name in {bundle}")
         require(info["CFBundleIdentifier"] == identifier, f"Changed bundle ID in {bundle}")
         require(info["CFBundleExecutable"] == executable, f"Changed executable in {bundle}")
         require(info["LSHasLocalizedDisplayName"] is True, f"Missing localized name flag in {bundle}")
@@ -82,7 +82,7 @@ if __name__ == "__main__":
     try:
         check_sources()
         if sys.argv[1:] != ["--sources-only"]:
-            check_bundle(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build/Homyak.app")
+            check_bundle(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build/app.noindex/Hamster.app")
     except (ValueError, KeyError, OSError) as error:
         print(error, file=sys.stderr)
         sys.exit(1)

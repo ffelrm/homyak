@@ -309,10 +309,10 @@ import HomyakUpdateProtocol
     settingsWindow.fixtureSheet = nil
     check(windowPolicy.canInstallNow)
 
-    let builtInfo = try require(try PropertyListSerialization.propertyList(from: Data(contentsOf: root.appendingPathComponent("build/Homyak.app/Contents/Info.plist")), format: nil) as? [String: Any])
-    expectEqual(builtInfo["CFBundleDisplayName"] as? String, "Хомяк")
+    let builtInfo = try require(try PropertyListSerialization.propertyList(from: Data(contentsOf: root.appendingPathComponent("build/app.noindex/Hamster.app/Contents/Info.plist")), format: nil) as? [String: Any])
+    expectEqual(builtInfo["CFBundleDisplayName"] as? String, "Hamster")
     expectEqual(builtInfo["CFBundleIdentifier"] as? String, "local.pult")
-    let brath = root.appendingPathComponent("build/Homyak.app/Contents/Helpers/Brath.app")
+    let brath = root.appendingPathComponent("build/app.noindex/Hamster.app/Contents/Helpers/Brath.app")
     let brathInfo = try require(try PropertyListSerialization.propertyList(from: Data(contentsOf: brath.appendingPathComponent("Contents/Info.plist")), format: nil) as? [String: Any])
     expectEqual(brathInfo["CFBundleIdentifier"] as? String, "local.pult.brath")
     expectEqual(brathInfo["CFBundleExecutable"] as? String, "Brath")
@@ -328,9 +328,9 @@ import HomyakUpdateProtocol
         process.waitUntilExit()
         return process.terminationStatus
     }
-    check(try run(["check-security", root.appendingPathComponent("build/Homyak.app").path]) == 0, "built main retains library validation; isolated helper links Sparkle and has no sensitive API symbols")
+    check(try run(["check-security", root.appendingPathComponent("build/app.noindex/Hamster.app").path]) == 0, "built main retains library validation; isolated helper links Sparkle and has no sensitive API symbols")
     let unsafeApp = temporary.appendingPathComponent("Unsafe.app")
-    try FileManager.default.copyItem(at: root.appendingPathComponent("build/Homyak.app"), to: unsafeApp)
+    try FileManager.default.copyItem(at: root.appendingPathComponent("build/app.noindex/Hamster.app"), to: unsafeApp)
     let brathInfoURL = unsafeApp.appendingPathComponent("Contents/Helpers/Brath.app/Contents/Info.plist")
     var wrongBrathInfo = brathInfo
     wrongBrathInfo["CFBundleIdentifier"] = "local.pult.wrong"

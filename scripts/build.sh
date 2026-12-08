@@ -4,7 +4,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 swift build -c release --arch arm64 --disable-sandbox --cache-path .build/cache
 BIN="$(swift build -c release --arch arm64 --disable-sandbox --cache-path .build/cache --show-bin-path)"
-APP="${HOMYAK_APP:-$ROOT/build/Homyak.app}"
+APP="${HOMYAK_APP:-$ROOT/build/app.noindex/Hamster.app}"
 case "$APP" in
   *.app) ;;
   *) echo "HOMYAK_APP должен оканчиваться на .app" >&2; exit 2 ;;
