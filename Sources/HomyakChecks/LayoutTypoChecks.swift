@@ -82,9 +82,34 @@ func layoutTypoChecks(table: LayoutTable) throws {
     expectEqual(try result("vty,", language: .english).word, nil)
     expectEqual(try result("менб", rule: .keep).word, nil)
     expectEqual(try result("менб", layoutConverted: true).word, nil)
-    for (input, expected) in [("конкрето", "конкретно"), ("Конкрето", "Конкретно"), ("КОНКРЕТО", "КОНКРЕТНО"), ("Длжно", "Должно"), ("ваная", "ванная")] {
+    for (input, expected) in [("конкрето", "конкретно"), ("КОНКРЕТО", "КОНКРЕТНО"), ("ваная", "ванная")] {
         expectEqual(try result(input, words: [expected.lowercased()]).word, expected)
     }
+    let titledFolder = FileManager.default.temporaryDirectory.appendingPathComponent("homyak-titled-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: titledFolder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: titledFolder) }
+    func lexicon(_ counts: [String: Int]) throws -> LayoutLexicon {
+        let file = titledFolder.appendingPathComponent(UUID().uuidString + ".txt")
+        try counts.map { layoutLexiconLine($0.key, frequency: $0.value) }.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+        return LayoutLexicon(url: file)
+    }
+    func titled(_ input: String, counts: [String: Int], words: Set<String>) throws -> String? {
+        LayoutTypoFix.replacement(try strokes(input), current: .russian, table: table, enabled: true, lexicon: try lexicon(counts), deadline: 1, now: { 0 }) { text, _ in
+            words.contains(text)
+        }.strokes.map { table.string($0, in: .russian) }
+    }
+    for (input, expected) in [("Конкрето", "Конкретно"), ("Длжно", "Должно"), ("Приветт", "Привет")] {
+        let word = expected.lowercased()
+        expectEqual(try titled(input, counts: [word: 20], words: [word]), expected)
+        expectEqual(try titled(input, counts: [word: 19], words: [word]), nil)
+        expectEqual(try titled(input.lowercased(), counts: [word: 19], words: [word]), word)
+        expectEqual(try titled(input.uppercased(), counts: [word: 19], words: [word]), expected.uppercased())
+    }
+    for (input, word) in [("Ежкова", "ежикова"), ("Вигер", "вингер"), ("Моренко", "морено"), ("Узлова", "улова")] {
+        expectEqual(try titled(input, counts: ["коворк": 100], words: [word]), nil)
+        expectEqual(try titled(input, counts: [word: 19], words: [word]), nil)
+    }
+    expectEqual(try titled("Прощел", counts: ["коворк": 100], words: ["прошел"]), "Прошел")
     for (input, word) in [("Олжно", "должно"), ("Завтр", "завтра")] {
         expectEqual(try result(input, words: [word]).word, nil)
     }
@@ -183,7 +208,7 @@ func layoutTypoChecks(table: LayoutTable) throws {
     expectEqual(capsResult.strokes.map { table.string($0, in: .russian) }, "МЕНЮ")
     for (word, expected) in [("менб", "меню"), ("Менб", "Меню"), ("МЕНБ", "МЕНЮ"), ("конкрето", "конкретно"), ("Конкрето", "Конкретно"), ("КОНКРЕТО", "КОНКРЕТНО"), ("Длжно", "Должно")] {
         let original = try strokes(word)
-        let fixed = try require(LayoutTypoFix.replacement(original, current: .russian, table: table, enabled: true, deadline: 1, now: { 0 }, known: { text, _ in text == expected.lowercased() }).strokes)
+        let fixed = try require(LayoutTypoFix.replacement(original, current: .russian, table: table, enabled: true, lexicon: try lexicon([expected.lowercased(): 20]), deadline: 1, now: { 0 }, known: { text, _ in text == expected.lowercased() }).strokes)
         for boundary in [LayoutStroke(49), LayoutStroke(36), LayoutStroke(48), try require(strokes(",").first)] {
             var state = LayoutTypingState(report: { _ in })
             for key in original { state.keyDown(key.code, flags: key.flags, table: table, language: .russian) }

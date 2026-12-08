@@ -186,6 +186,7 @@ public enum LayoutTypoFix {
                 insertionDeadline = prepared
             } else { insertionDeadline = deadline }
             let original = table.string(strokes, in: .russian)
+            let titled = original.first?.isUppercase == true && original.dropFirst() == original.dropFirst().lowercased()
             let letters = Array(candidate.original)
             var inserted: [(text: String, frequency: Int)] = []
             var deleted: [(text: String, frequency: Int)] = []
@@ -230,6 +231,7 @@ public enum LayoutTypoFix {
                 if used.count == 1 { unique = used[0].text }
             }
             if let unique {
+                guard !titled || lexicon.frequency(unique, language: .russian) >= 20 else { return (nil, nil) }
                 let result = original == original.uppercased() ? unique.uppercased() :
                     (original.first?.isUppercase == true ? unique.prefix(1).uppercased() + unique.dropFirst() : unique)
                 guard now() < insertionDeadline else { return (nil, nil) }

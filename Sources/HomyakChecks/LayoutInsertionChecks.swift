@@ -6,8 +6,13 @@ func layoutInsertionChecks(table: LayoutTable) throws {
     try releasedTypoSearchChecks(table: table)
     let samples = [("конкрето", "конкретно"), ("Длжно", "Должно"),
                    (String(repeating: "м", count: 63), String(repeating: "м", count: 64))]
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("homyak-insertion-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
     for (original, corrected) in samples {
         let word = try require(table.strokes(for: original, in: .russian))
+        let lexiconFile = folder.appendingPathComponent(UUID().uuidString + ".txt")
+        try layoutLexiconLine(corrected.lowercased(), frequency: 20).write(to: lexiconFile, atomically: true, encoding: .utf8)
         for boundary in [LayoutStroke(49), try require(table.strokes(for: ",", in: .russian)?.first)] {
             let sign = table.string([boundary], in: .russian)
             let closing = LayoutReplayStroke(boundary, text: sign)
@@ -20,7 +25,7 @@ func layoutInsertionChecks(table: LayoutTable) throws {
                 released = true
                 time = 0.04
                 return time + LayoutTypoFix.insertionInterval
-            }, deadline: 0.04, now: { time }) { text, _ in
+            }, lexicon: LayoutLexicon(url: lexiconFile), deadline: 0.04, now: { time }) { text, _ in
                 if text.count == word.count + 1 { check(released, "release precedes every insertion lookup") }
                 return text == corrected.lowercased()
             }
