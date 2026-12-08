@@ -2,10 +2,13 @@
 set -euo pipefail
 URL="${HOMYAK_ZIP_URL:-https://github.com/ffelrm/homyak/releases/latest/download/Hamster.zip}"
 NAMES="Hamster.app Homyak.app Pult.app"
+ours() {
+  [ -d "$1" ] && [ ! -L "$1" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null)" = local.pult ]
+}
 installed_in() {
   local NAME
   for NAME in $NAMES; do
-    if [ -d "$1/$NAME" ]; then
+    if ours "$1/$NAME"; then
       return 0
     fi
   done
@@ -21,6 +24,10 @@ else
   DEST="$HOME/Applications"
 fi
 APP="$DEST/Hamster.app"
+if { [ -e "$APP" ] || [ -L "$APP" ]; } && ! ours "$APP"; then
+  echo "В папке $DEST уже есть другая программа Hamster.app. Переименуйте или уберите её и повторите установку." >&2
+  exit 1
+fi
 main_program() {
   local NAME
   for NAME in $NAMES; do
@@ -133,7 +140,7 @@ rm -rf "$APP"
 ditto "$TMP/unpacked/Hamster.app" "$APP"
 for NAME in Homyak.app Pult.app; do
   OLD="$DEST/$NAME"
-  if [ -d "$OLD" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$OLD/Contents/Info.plist" 2>/dev/null)" = local.pult ]; then
+  if ours "$OLD"; then
     rm -rf "$OLD"
     echo "Прежняя копия удалена: $OLD"
   fi

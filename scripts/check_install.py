@@ -158,6 +158,7 @@ SCENARIOS += [("relative-ps", dict(relative_ps=True, helper_executable="Contents
 SCENARIOS += [("success", dict(both=True), "Pult.app", True)]
 SCENARIOS += [("success", dict(both_ours=True), "Pult.app", True)]
 SCENARIOS += [("not-running", dict(loaded=False, main=False, helper=False), "Hamster.app", False)]
+SCENARIOS += [("foreign-target", dict(foreign_target=kind), "Homyak.app", True) for kind in ["other-id", "no-plist", "file", "symlink"]]
 for mode, overrides, install_name, existing in SCENARIOS:
     with tempfile.TemporaryDirectory(prefix="homyak-install-") as temporary:
         fixture = Path(temporary)
@@ -180,6 +181,20 @@ for mode, overrides, install_name, existing in SCENARIOS:
             (old.parent / "Homyak.app/keep").touch()
         if overrides.get("both_ours"):
             homyak_bundle(old.parent / "Homyak.app")
+        target = old.parent / "Hamster.app"
+        kind = overrides.get("foreign_target")
+        if kind in {"other-id", "no-plist"}:
+            target.mkdir()
+            (target / "keep").touch()
+            if kind == "other-id":
+                (target / "Contents").mkdir()
+                (target / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.example.hamster"}))
+        elif kind == "file":
+            target.write_text("keep")
+        elif kind == "symlink":
+            (fixture / "elsewhere").mkdir()
+            homyak_bundle(fixture / "elsewhere")
+            target.symlink_to(fixture / "elsewhere")
         state = fixture / "state.json"
         initial = dict(mode=mode, install_name=install_name, events=[], loaded=True, main=True, helper=True, foreign_main=False, relative_ps=False, relative_agent=False, extra_processes=[], helper_executable="Contents/Helpers/HomyakUpdater.app/Contents/MacOS/HomyakUpdater", copied=False, opened=False)
         initial.update(overrides)
@@ -208,6 +223,15 @@ for mode, overrides, install_name, existing in SCENARIOS:
             assert (old.parent / "Homyak.app/keep").exists(), final
         if overrides.get("both_ours"):
             assert not (old.parent / "Homyak.app").exists(), final
+        if kind:
+            assert "другая программа Hamster.app" in run.stderr, run.stderr
+            assert not any(event.split()[0] in {"curl", "osascript", "launchctl"} for event in final["events"]), final
+            if kind in {"other-id", "no-plist"}:
+                assert (target / "keep").exists(), kind
+            elif kind == "file":
+                assert target.read_text() == "keep"
+            else:
+                assert target.is_symlink() and (fixture / "elsewhere/Contents/Info.plist").exists()
         if mode == "foreign-process":
             assert not any(event.startswith("osascript") for event in final["events"]), final
         if mode == "ps-check-error":
