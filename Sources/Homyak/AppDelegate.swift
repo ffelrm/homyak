@@ -40,6 +40,9 @@ import os
     private var pauseItem: NSMenuItem?
     private var clearItem: NSMenuItem?
     private var loginItem: NSMenuItem?
+    private var whatsNew: WhatsNewState?
+    private var whatsNewItem: NSMenuItem?
+    private var whatsNewWindow: NSWindow?
 
     init(settings: HomyakSettings = .shared) {
         self.settings = settings
@@ -50,6 +53,9 @@ import os
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let freshInstall = (try? ClipStore.defaultPath()).map { !FileManager.default.fileExists(atPath: $0) } ?? false
+        whatsNew = WhatsNewState(currentVersion: version, isFreshInstall: freshInstall)
         settings.appearance.apply()
         MainStallWatchdog.shared.start()
         let updates = UpdateController(preferences: .shared, canInstallImmediately: { [weak self] in
@@ -308,6 +314,7 @@ import os
         videoItem = add(VideoText.recordVideo, action: #selector(toggleVideo), to: menu)
         pauseItem = add("Пауза записи", action: #selector(togglePause), to: menu)
         clearItem = add("Очистить историю…", action: #selector(clearHistory), to: menu)
+        whatsNewItem = add("Что нового", action: #selector(showWhatsNew), to: menu)
         let preferences = add("Настройки…", action: #selector(showSettings), to: menu)
         preferences.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         preferences.keyEquivalent = ","
@@ -349,6 +356,7 @@ import os
         historyItem?.keyEquivalentModifierMask = settings.clipboardHotkey.menuModifierFlags
         pauseItem?.state = settings.recordingPaused ? .on : .off
         loginItem?.state = LoginLaunchController.shared.isEnabled ? .on : .off
+        whatsNewItem?.badge = whatsNew?.hasUnseen == true ? NSMenuItemBadge(string: "новое") : nil
         updateModuleVisibility(settings: settings)
     }
 
@@ -394,13 +402,51 @@ import os
         guard let self, let statusItem = self.statusItem, let button = statusItem.button else { return }
         statusItem.length = NSStatusItem.squareLength
         button.attributedTitle = NSAttributedString(string: state.title)
-        button.image = NSImage(systemSymbolName: state.symbol, accessibilityDescription: "Хомяк")
-        button.image?.isTemplate = state.isTemplate
+        let image = NSImage(systemSymbolName: state.symbol, accessibilityDescription: "Хомяк")
+        image?.isTemplate = state.isTemplate
+        button.image = image.map { self.whatsNew?.hasUnseen == true ? Self.badged($0) : $0 }
         statusItem.menu = state.menuConnected ? self.statusMenu : nil
     }
 
     private func updateVideoIndicator() {
         videoStatusPresenter.update(screenshots?.videoIndicator ?? .idle)
+    }
+
+    private static func badged(_ symbol: NSImage) -> NSImage {
+        let image = NSImage(size: symbol.size, flipped: false) { rect in
+            guard let context = NSGraphicsContext.current else { return false }
+            let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let tint = NSImage.SymbolConfiguration(hierarchicalColor: dark ? .white : .black)
+            (symbol.withSymbolConfiguration(tint) ?? symbol).draw(in: rect)
+            let side: CGFloat = 6
+            let dot = NSRect(x: rect.maxX - side, y: rect.maxY - side, width: side, height: side)
+            context.compositingOperation = .clear
+            NSBezierPath(ovalIn: dot.insetBy(dx: -1.25, dy: -1.25)).fill()
+            context.compositingOperation = .sourceOver
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(ovalIn: dot).fill()
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = "Хомяк: есть новое"
+        return image
+    }
+
+    @objc private func showWhatsNew() {
+        if whatsNewWindow == nil {
+            let version = whatsNew?.currentVersion ?? ""
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 560), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            window.title = "Что нового в Хомяке"
+            window.isReleasedWhenClosed = false
+            window.minSize = NSSize(width: 380, height: 300)
+            window.contentView = WhatsNewView(releases: WhatsNewFeed.load(), currentVersion: version)
+            window.center()
+            whatsNewWindow = window
+        }
+        whatsNew?.markSeen()
+        updateMenu()
+        NSApp.activate(ignoringOtherApps: true)
+        whatsNewWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func toggleVideo() { screenshots?.toggleVideo() }

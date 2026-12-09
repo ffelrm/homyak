@@ -60,6 +60,7 @@ MainActor.assumeIsolated {
         "--lifecycle-checks": [("lifecycle", lifecycleChecks)],
         "--history-search-checks": [("history tabs", historyTabChecks), ("history preview", historyPreviewChecks)],
         "--history-nearby-checks": [("history nearby", historyNearbyChecks)],
+        "--whats-new-checks": [("whats new", whatsNewChecks)],
         "--clipboard-snippet-checks": [("hotkeys", reviewHotkeyRegressions), ("snippet conflicts", reviewSnippetSaveConflicts), ("snippets", snippetChecks)]
     ]
     if let flag = CommandLine.arguments.dropFirst().first, let suites = focusedSuites[flag] {
@@ -135,6 +136,7 @@ MainActor.assumeIsolated {
     }
     let tests: [(String, @MainActor () throws -> Void)] = [
         ("history key file", historyKeyFileChecks),
+        ("whats new", whatsNewChecks),
         ("module toggles", moduleToggleChecks),
         ("Запуск и завершение Brath", brathLauncherChecks),
         ("Программа и выглядывание Brath", brathDirectorChecks),

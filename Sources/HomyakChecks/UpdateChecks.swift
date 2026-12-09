@@ -475,7 +475,7 @@ import HomyakUpdateProtocol
             try Data().write(to: url)
         }
     }
-    for path in ["Contents/Library/LaunchAgents/local.pult.agent.plist", "Contents/Resources/ThirdParty/LiveKit-Aura-NOTICE.txt", "Contents/Resources/layout-lexicon-shared.txt", "Contents/MacOS/Pult", "Contents/_CodeSignature/CodeResources", helperContents + "/Info.plist", helperContents + "/MacOS/HomyakUpdater", helperContents + "/_CodeSignature/CodeResources", helperContents + "/Resources/cancel-appcast.xml"] {
+    for path in ["Contents/Library/LaunchAgents/local.pult.agent.plist", "Contents/Resources/ThirdParty/LiveKit-Aura-NOTICE.txt", "Contents/Resources/layout-lexicon-shared.txt", "Contents/Resources/whats-new.txt", "Contents/MacOS/Pult", "Contents/_CodeSignature/CodeResources", helperContents + "/Info.plist", helperContents + "/MacOS/HomyakUpdater", helperContents + "/_CodeSignature/CodeResources", helperContents + "/Resources/cancel-appcast.xml"] {
         let url = app.appendingPathComponent(path)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data().write(to: url)

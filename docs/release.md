@@ -68,7 +68,7 @@ gh release create v<версия> build/release/Hamster.zip build/release/appcas
 
 ## Перед любым выпуском
 
-- Поднять `CFBundleShortVersionString` и целочисленный `CFBundleVersion` в `Resources/Info.plist`, добавить заметки `docs/releases/<версия>.md` (или указать `HOMYAK_RELEASE_NOTES_FILE`), закоммитить. Сценарий получает последний выпуск с GitHub через `gh api`, читает `Info.plist` по его тегу и требует строго большего номера сборки. Недоступность GitHub останавливает выпуск.
+- Поднять `CFBundleShortVersionString` и целочисленный `CFBundleVersion` в `Resources/Info.plist`, добавить заметки `docs/releases/<версия>.md` (или указать `HOMYAK_RELEASE_NOTES_FILE`) и запись версии в начало `Resources/whats-new.txt`, закоммитить. Запись в `whats-new.txt` — для окна «Что нового»: строка «<версия> <ГГГГ-ММ-ДД>», под ней по строке на изменение, без внутренних подробностей; проверки сверяют её версию с `Info.plist`. Сценарий получает последний выпуск с GitHub через `gh api`, читает `Info.plist` по его тегу и требует строго большего номера сборки. Недоступность GitHub останавливает выпуск.
 - Запустить `scripts/release.sh --local` для беты или `scripts/release.sh` для Apple. Сценарий собирает без личного словаря, проверяет список файлов и вложенные подписи, при необходимости нотариализует, подписывает итоговый архив и создаёт `appcast.xml` с номером сборки, версией, размером, EdDSA-подписью и заметками.
 - Выполнить напечатанную команду `gh release create` с обоими файлами. Лента всегда доступна по `releases/latest/download/appcast.xml`, а её архив — по `releases/download/v<версия>/Hamster.zip`.
 - `scripts/release.sh --dry-run` собирает то же своей подписью без проверок дерева и тега, чтобы посмотреть, что попадёт в архив.

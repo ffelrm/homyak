@@ -30,8 +30,8 @@ let package = Package(
         .target(name: "ScreenshotModule", dependencies: ["HomyakCore", "BrathProtocol"]),
         .target(name: "LayoutModule", dependencies: ["HomyakCore", "BrathProtocol"]),
         .target(name: "ClipboardModule", dependencies: ["HomyakCore", "BrathProtocol"], linkerSettings: [.linkedLibrary("sqlite3")]),
-        .target(name: "HomyakSettingsUI", dependencies: ["HomyakCore", "ClipboardModule", "ScreenshotModule", "BrathProtocol"], path: "Sources/Homyak", exclude: ["AppDelegate.swift", "FrameRendering.swift", "SettingsFrameRendering.swift", "main.swift"], sources: ["SettingsView.swift", "SettingsHelp.swift", "BrathLauncher.swift"]),
-        .executableTarget(name: "Homyak", dependencies: ["HomyakCore", "ClipboardModule", "ScreenshotModule", "LayoutModule", "HomyakSettingsUI", "HomyakUpdates", "BrathProtocol"], exclude: ["SettingsView.swift", "SettingsHelp.swift", "BrathLauncher.swift"]),
+        .target(name: "HomyakSettingsUI", dependencies: ["HomyakCore", "ClipboardModule", "ScreenshotModule", "BrathProtocol"], path: "Sources/Homyak", exclude: ["AppDelegate.swift", "FrameRendering.swift", "SettingsFrameRendering.swift", "main.swift"], sources: ["SettingsView.swift", "SettingsHelp.swift", "BrathLauncher.swift", "WhatsNewView.swift"]),
+        .executableTarget(name: "Homyak", dependencies: ["HomyakCore", "ClipboardModule", "ScreenshotModule", "LayoutModule", "HomyakSettingsUI", "HomyakUpdates", "BrathProtocol"], exclude: ["SettingsView.swift", "SettingsHelp.swift", "BrathLauncher.swift", "WhatsNewView.swift"]),
         .executableTarget(name: "HomyakChecks", dependencies: ["ClipboardModule", "HomyakCore", "ScreenshotModule", "LayoutModule", "HomyakSettingsUI", "HomyakUpdates", "HomyakUpdateProtocol", "BrathProtocol", "BrathCore", "BrathArt", "BrathApp"])
     ],
     swiftLanguageModes: [.v5]

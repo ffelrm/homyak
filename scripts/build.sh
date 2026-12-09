@@ -28,6 +28,7 @@ cp "$BIN/Brath" "$BRATH/Contents/MacOS/Brath"
 cp "$ROOT/Resources/Brath-Info.plist" "$BRATH/Contents/Info.plist"
 mkdir -p "$APP/Contents/Resources"
 cp "$ROOT/Resources/layout-lexicon-shared.txt" "$APP/Contents/Resources/layout-lexicon-shared.txt"
+cp "$ROOT/Resources/whats-new.txt" "$APP/Contents/Resources/whats-new.txt"
 mkdir -p "$APP/Contents/Resources/ThirdParty"
 cp "$ROOT/Resources/ThirdParty/LiveKit-Aura-NOTICE.txt" "$APP/Contents/Resources/ThirdParty/LiveKit-Aura-NOTICE.txt"
 for LANGUAGE in ru en; do
