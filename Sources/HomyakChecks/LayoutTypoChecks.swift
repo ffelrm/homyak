@@ -59,6 +59,44 @@ func layoutTypoChecks(table: LayoutTable) throws {
     expectEqual(try result("бажнй", words: ["бажный"]).word, "бажный")
     expectEqual(try result("фичк", words: ["фичу"]).word, "фичу")
     expectEqual(try result("нимбус", words: ["нимбкс"]).word, "нимбкс")
+    let parts: Set<String> = ["что", "то", "кое", "третьих"]
+    expectEqual(try result("что0то", words: parts).word, "что-то")
+    expectEqual(try result("Что0то", words: parts).word, "Что-то")
+    expectEqual(try result("ЧТО0ТО", words: parts).word, "ЧТО-ТО")
+    expectEqual(try result("кое0что", words: parts).word, "кое-что")
+    expectEqual(try result("в0третьих", words: parts).word, "в-третьих")
+    expectEqual(try result("ж0то", words: parts.union(["ж"])).word, nil)
+    expectEqual(try result("что0тто", words: parts).word, nil)
+    expectEqual(try result("Что0То", words: parts).word, nil)
+    expectEqual(try result("ЧТо0то", words: parts).word, nil)
+    expectEqual(try result("0что", words: parts).word, nil)
+    expectEqual(try result("что0", words: parts).word, nil)
+    expectEqual(try result("что00то", words: parts).word, nil)
+    expectEqual(try result("что1то", words: parts).word, nil)
+    expectEqual(try result("что0то", words: parts, enabled: false).word, nil)
+    expectEqual(try result("что0то", words: parts, rule: .keep).word, nil)
+    check(LayoutTypoFix.candidate(try strokes("что0то"), current: .russian, table: table, enabled: true) != nil)
+    check(LayoutTypoFix.candidate(try strokes("что1то"), current: .russian, table: table, enabled: true) == nil)
+    expectEqual(LayoutTypoFix.replacement(try strokes("что0то"), current: .russian, table: table, enabled: true, hyphen: false, deadline: 1, now: { 0 }) { text, _ in parts.contains(text) }.strokes, nil)
+    let latinHyphen = LayoutDecision.conversion(try strokes("xnj0nj", .english), current: .english, table: table, typoFix: true, deadline: 1, now: { 0 }) { text, language in
+        language == .russian && parts.contains(text)
+    }
+    check(latinHyphen.reason == nil && latinHyphen.typo == nil)
+    do {
+        var state = LayoutTypingState(report: { _ in })
+        for stroke in try strokes("что0то") { state.keyDown(stroke.code, flags: stroke.flags, table: table, language: .russian) }
+        let boundary = LayoutStroke(49)
+        let completed = try require(state.keyDown(boundary.code, flags: [], table: table, language: .russian))
+        let fixed = try require(LayoutTypoFix.replacement(completed, current: .russian, table: table, enabled: true, deadline: 1, now: { 0 }) { text, _ in parts.contains(text) }.strokes)
+        var plan = LayoutCorrection(word: completed, boundary: LayoutReplayStroke(boundary, text: " "), now: 0)
+        plan.fixTypo(with: fixed)
+        var visible = "что0то"
+        check(plan.perform(table: table, target: plan.target(from: .russian), select: { true }, send: { item in
+            if item.stroke.code == 51 { visible.removeLast() } else { visible += item.text ?? table.string([item.stroke], in: .russian) }
+            return true
+        }))
+        expectEqual(visible, "что-то")
+    }
     let sasha = LayoutDecision.conversion(try strokes("Cfif", .english), current: .english, table: table) { text, language in
         language == .russian && text == "Саша"
     }

@@ -51,9 +51,21 @@ public enum LayoutTypoFix {
         guard enabled, current == .russian, table.sourceIDs[.russian] == LayoutLanguage.russian.rawValue, rule != .keep,
               (2...64).contains(strokes.count), strokes.allSatisfy({ !$0.keepsQuote }) else { return nil }
         let text = table.string(strokes, in: current)
-        guard !LayoutTypoTerms.exactMatch(text), text.count == strokes.count, text.unicodeScalars.allSatisfy({ russianLetter(String($0).lowercased()) }),
-              text == text.lowercased() || text == text.uppercased() || text.dropFirst() == text.dropFirst().lowercased() || initialCapitals(text) else { return nil }
+        let letters = hyphenated(strokes, table: table) == nil ? text : text.replacingOccurrences(of: "0", with: "")
+        guard !LayoutTypoTerms.exactMatch(text), text.count == strokes.count, letters.unicodeScalars.allSatisfy({ russianLetter(String($0).lowercased()) }),
+              letters == letters.lowercased() || letters == letters.uppercased() || letters.dropFirst() == letters.dropFirst().lowercased() || initialCapitals(letters) else { return nil }
         return LayoutCandidate(original: text.lowercased(), alternate: table.string(strokes, in: current.other).lowercased(), language: current)
+    }
+    public static func hyphenated(_ strokes: [LayoutStroke], table: LayoutTable) -> [LayoutStroke]? {
+        guard let hyphen = table.strokes(for: "-", in: .russian)?.first, !hyphen.shift else { return nil }
+        var result = strokes
+        for index in strokes.indices where table.string([strokes[index]], in: .russian) == "0" {
+            guard index > 0, index < strokes.count - 1,
+                  russianLetter(table.string([strokes[index - 1]], in: .russian).lowercased()),
+                  russianLetter(table.string([strokes[index + 1]], in: .russian).lowercased()) else { return nil }
+            result[index] = LayoutStroke(hyphen.code, capsLock: strokes[index].capsLock)
+        }
+        return result == strokes ? nil : result
     }
     public static func initialCapitals(_ text: String) -> Bool {
         let letters = Array(text)
@@ -66,7 +78,7 @@ public enum LayoutTypoFix {
         return stem
     }
     public static func replacement(_ strokes: [LayoutStroke], current: LayoutLanguage, table: LayoutTable, enabled: Bool,
-                                   layoutConverted: Bool = false, allowInsertion: Bool = true, prepareInsertion: (() -> TimeInterval?)? = nil, rule: LayoutRuleAction? = nil, lexicon: LayoutLexicon = LayoutLexicon(url: nil), deadline: TimeInterval,
+                                   layoutConverted: Bool = false, allowInsertion: Bool = true, hyphen: Bool = true, prepareInsertion: (() -> TimeInterval?)? = nil, rule: LayoutRuleAction? = nil, lexicon: LayoutLexicon = LayoutLexicon(url: nil), deadline: TimeInterval,
                                    now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
                                    known: (String, LayoutLanguage) -> Bool?) -> (strokes: [LayoutStroke]?, rejection: LayoutLogEvent?) {
         guard !layoutConverted, let candidate = candidate(strokes, current: current, table: table, enabled: enabled, rule: rule) else { return (nil, nil) }
@@ -91,15 +103,23 @@ public enum LayoutTypoFix {
             return time < deadline || prepareReleasedSearch()
         }
         guard withinDeadline() else { return (nil, nil) }
+        func isKnown(_ text: String) -> Bool? {
+            lexicon.contains(text, language: .russian) ? true : known(text, .russian)
+        }
         let typed = table.string(strokes, in: current)
+        if let fixed = hyphenated(strokes, table: table) {
+            guard hyphen, !initialCapitals(typed.replacingOccurrences(of: "0", with: "")) else { return (nil, nil) }
+            for part in candidate.original.split(separator: "0").map(String.init) {
+                let partKnown = part.count == 1 ? LayoutCandidate.singleLetterWords[.russian]?.contains(part) : isKnown(part)
+                guard partKnown == true, withinDeadline() else { return (nil, nil) }
+            }
+            return (fixed, nil)
+        }
         if initialCapitals(typed) {
             guard !LayoutTypoTerms.keepsCapitals(typed), known(String(typed.prefix(1)) + typed.dropFirst().lowercased(), .russian) == true, withinDeadline() else { return (nil, nil) }
             var fixed = strokes
             fixed[1] = LayoutStroke(strokes[1].code)
             return (fixed, nil)
-        }
-        func isKnown(_ text: String) -> Bool? {
-            lexicon.contains(text, language: .russian) ? true : known(text, .russian)
         }
         guard let lowerKnown = isKnown(candidate.original), withinDeadline() else { return (nil, nil) }
         var originalKnown = lowerKnown

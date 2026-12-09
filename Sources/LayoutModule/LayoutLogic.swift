@@ -276,7 +276,7 @@ public enum LayoutDecision {
               reason == nil || reason == .letters || (typoFix && reason == .knownWord) else { return Result(reason, rejection: decision.rejection) }
         var typoRejection: LayoutLogEvent?
         if typoFix, !candidate.dictionaryKnown(candidate.original, language: current, known: known) {
-            let typo = LayoutTypoFix.replacement(strokes, current: .russian, table: table, enabled: true, allowInsertion: false,
+            let typo = LayoutTypoFix.replacement(strokes, current: .russian, table: table, enabled: true, allowInsertion: false, hyphen: false,
                                                  rule: vocabulary?.action(for: candidate.alternate), lexicon: lexicon, deadline: deadline, now: now, known: known)
             if let fixed = typo.strokes { return Result(.knownWord, typo: fixed) }
             typoRejection = typo.rejection
