@@ -105,7 +105,7 @@ func layoutTypoChecks(table: LayoutTable) throws {
         expectEqual(try titled(input.lowercased(), counts: [word: 19], words: [word]), word)
         expectEqual(try titled(input.uppercased(), counts: [word: 19], words: [word]), expected.uppercased())
     }
-    for (input, word) in [("Ежкова", "ежикова"), ("Вигер", "вингер"), ("Моренко", "морено"), ("Узлова", "улова")] {
+    for (input, word) in [("Мальвна", "мальвина"), ("Бармлей", "бармалей"), ("Чиполлино", "чиполино"), ("Буратиино", "буратино")] {
         expectEqual(try titled(input, counts: ["коворк": 100], words: [word]), nil)
         expectEqual(try titled(input, counts: [word: 19], words: [word]), nil)
     }
