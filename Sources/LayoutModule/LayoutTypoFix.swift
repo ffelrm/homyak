@@ -44,6 +44,94 @@ public enum LayoutTypoFix {
             return russianLetter(table.string([LayoutStroke(code)], in: .russian)) ? code : nil
         }
     }
+    static let twoEditMinimum = 300
+    private static let alphabet = Array("абвгдеёжзийклмнопрстуфхцчшщъыьэюя")
+    public static func twoEdits(_ word: [Character], table: LayoutTable, lexicon: LayoutLexicon, deadline: TimeInterval, now: () -> TimeInterval) -> String? {
+        var index: [Character: UInt8] = [:]
+        for (position, letter) in alphabet.enumerated() { index[letter] = UInt8(position) }
+        let encoded: [[UInt8]] = alphabet.map { Array(String($0).utf8) }
+        var adjacent = [[UInt8]](repeating: [], count: alphabet.count)
+        for code in rows.joined() {
+            guard let letter = table.string([LayoutStroke(code)], in: .russian).first, let position = index[letter] else { continue }
+            adjacent[Int(position)] = neighbors(of: code, table: table).compactMap { table.string([LayoutStroke($0)], in: .russian).first.flatMap { index[$0] } }
+        }
+        var typed: [UInt8] = []
+        for letter in word {
+            guard let position = index[letter] else { return nil }
+            typed.append(position)
+        }
+        let letterCount = UInt8(alphabet.count)
+        func edits(_ letters: [UInt8], into visit: ([UInt8]) -> Bool) -> Bool {
+            let count = letters.count
+            guard count >= 2 else { return true }
+            var variant = letters
+            for position in 0..<(count - 1) where letters[position] != letters[position + 1] {
+                variant.swapAt(position, position + 1)
+                guard visit(variant) else { return false }
+                variant.swapAt(position, position + 1)
+            }
+            for position in 1..<(count - 1) {
+                var shorter = letters
+                shorter.remove(at: position)
+                guard visit(shorter) else { return false }
+            }
+            for position in 1..<count {
+                var longer = letters
+                longer.insert(0, at: position)
+                for letter in 0..<letterCount {
+                    longer[position] = letter
+                    guard visit(longer) else { return false }
+                }
+            }
+            for position in 0..<count {
+                let original = letters[position]
+                for letter in adjacent[Int(original)] {
+                    variant[position] = letter
+                    guard visit(variant) else { return false }
+                }
+                variant[position] = original
+            }
+            return true
+        }
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(160)
+        func fingerprint(_ letters: [UInt8]) -> UInt64 {
+            bytes.removeAll(keepingCapacity: true)
+            for letter in letters { bytes.append(contentsOf: encoded[Int(letter)]) }
+            return bytes.withUnsafeBytes { LayoutLexicon.fingerprint(lowercaseUTF8: $0) }
+        }
+        var firstSeen = Set<[UInt8]>()
+        var firstEdits: [[UInt8]] = []
+        _ = edits(typed) { variant in
+            if firstSeen.insert(variant).inserted { firstEdits.append(variant) }
+            return true
+        }
+        var seen = Set<UInt64>([fingerprint(typed)])
+        seen.reserveCapacity(firstEdits.count * 200)
+        var best: (letters: [UInt8], frequency: Int)?
+        var runnerUp = 0
+        var lookups = 0
+        for variant in firstEdits {
+            let complete = edits(variant) { second in
+                let key = fingerprint(second)
+                guard seen.insert(key).inserted else { return true }
+                lookups += 1
+                if lookups % 4096 == 0, !(now() < deadline) { return false }
+                let frequency = lexicon.frequency(fingerprint: key)
+                guard frequency > 0 else { return true }
+                if let current = best, current.frequency >= frequency {
+                    runnerUp = max(runnerUp, frequency)
+                } else {
+                    runnerUp = max(runnerUp, best?.frequency ?? 0)
+                    best = (second, frequency)
+                }
+                return true
+            }
+            guard complete, now() < deadline else { return nil }
+        }
+        guard let best, best.frequency >= twoEditMinimum, max(1, runnerUp) <= best.frequency / 10 else { return nil }
+        return String(best.letters.map { alphabet[Int($0)] })
+    }
     private static func russianLetter(_ text: String) -> Bool {
         text.unicodeScalars.count == 1 && text.unicodeScalars.allSatisfy { (0x0430...0x044F).contains($0.value) || $0.value == 0x0451 }
     }
@@ -303,6 +391,14 @@ public enum LayoutTypoFix {
                 return (table.strokes(for: result, in: .russian), nil)
             }
             if count > 1 { return (nil, .typoAmbiguous) }
+            if letters.count >= 5, original == original.lowercased(), !lexicon.isEmpty {
+                guard let blocked = blocksSwaps() else { return (nil, nil) }
+                if !blocked {
+                    guard let fixed = twoEdits(letters, table: table, lexicon: lexicon, deadline: insertionDeadline, now: now),
+                          !LayoutTypoTerms.blocks(candidate.original, replacement: fixed), now() < insertionDeadline else { return (nil, nil) }
+                    return (table.strokes(for: fixed, in: .russian), nil)
+                }
+            }
         }
         if shortUnknown || shortKnown {
             matches.sort { $0.frequency > $1.frequency }

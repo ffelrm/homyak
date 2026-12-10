@@ -161,7 +161,7 @@ func layoutDeletionChecks(table: LayoutTable) throws {
         renderedWord: oversized.map { LayoutReplayStroke($0, text: "д") }, undoesTypo: true, wordDeletionCount: 64)
     check(!oversizedUndo.perform(table: table, select: { _ in check(false); return false }, send: { _ in check(false); return false }))
     let rendered = original.map { LayoutReplayStroke($0, text: table.string([$0], in: .russian)) }
-    for count in [0, original.count - 2, 65, Int.min] {
+    for count in [0, original.count - 3, 65, Int.min] {
         let invalid = LayoutReplacement(word: original, target: .russian, trailingSpace: false, renderedWord: rendered, undoesTypo: true, wordDeletionCount: count)
         check(!invalid.perform(table: table, select: { _ in check(false); return false }, send: { _ in check(false); return false }))
     }

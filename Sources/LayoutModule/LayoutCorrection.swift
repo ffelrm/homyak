@@ -163,7 +163,7 @@ public struct LayoutCorrection {
         !cancelled && mixedOriginal == nil && wordSuffix.isEmpty && tail.isEmpty && ![36, 76, 48].contains(boundary.stroke.code)
     }
     public mutating func fixTypo(with strokes: [LayoutStroke], language: LayoutLanguage? = nil) {
-        let searched = abs(strokes.count - word.count) <= 1 && !strokes.isEmpty && strokes.count <= 64 && word.count <= 64 && language == nil && permitsInsertion
+        let searched = abs(strokes.count - word.count) <= 2 && !strokes.isEmpty && strokes.count <= 64 && word.count <= 64 && language == nil && permitsInsertion
         guard strokes.count == word.count || searched, (!released || searched), !cancelled else { return }
         typoWord = strokes
         typoLanguage = language

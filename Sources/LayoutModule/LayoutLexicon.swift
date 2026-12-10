@@ -29,6 +29,17 @@ public struct LayoutLexicon {
     public static func fingerprint(_ word: String) -> UInt64 {
         SHA256.hash(data: Data(("homyak-lexicon:" + word.lowercased()).utf8)).prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
     }
+    private static let seed: SHA256 = {
+        var hasher = SHA256()
+        hasher.update(data: Data("homyak-lexicon:".utf8))
+        return hasher
+    }()
+    public static func fingerprint(lowercaseUTF8 bytes: UnsafeRawBufferPointer) -> UInt64 {
+        var hasher = seed
+        hasher.update(bufferPointer: bytes)
+        return hasher.finalize().withUnsafeBytes { digest in digest.prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) } }
+    }
+    public func frequency(fingerprint: UInt64) -> Int { frequencies[fingerprint, default: 0] }
     public func contains(_ text: String, language: LayoutLanguage) -> Bool {
         frequency(text, language: language) > 0
     }

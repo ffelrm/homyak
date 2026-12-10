@@ -115,4 +115,51 @@ func layoutReportedTypoChecks(table: LayoutTable) throws {
     }
     expectEqual(fix(enabled: true), "жжения")
     expectEqual(fix(enabled: true && plan.startKnown), nil)
+
+    let discussion: Set<String> = ["обсуждения"]
+    expectEqual(try result("обсуджления", counts: ["обсуждения": 300], words: discussion).0, "обсуждения")
+    expectEqual(try result("обсуджления", counts: ["обсуждения": 299], words: discussion).0, nil)
+    expectEqual(try result("обсуджления", counts: ["обсуждения": 300, "обсужлдения": 30], words: discussion).0, "обсуждения")
+    expectEqual(try result("обсуджления", counts: ["обсуждения": 300, "обсужлдения": 31], words: discussion).0, nil)
+    expectEqual(try result("Обсуджления", counts: ["обсуждения": 3000], words: discussion).0, nil)
+    expectEqual(try result("ОБСУДЖЛЕНИЯ", counts: ["обсуждения": 3000], words: discussion).0, nil)
+    expectEqual(try result("обсуджления", counts: ["обсуждения": 3000], words: discussion.union(["обсуждления"])).0, "обсуждления")
+    expectEqual(try result("обсуджления", counts: ["обсуждения": 3000, "обсуджления": 1], words: discussion).0, nil)
+    expectEqual(Array("обсуждения".utf8).withUnsafeBytes { LayoutLexicon.fingerprint(lowercaseUTF8: $0) }, LayoutLexicon.fingerprint("обсуждения"))
+    expectEqual(Array("ёжик".utf8).withUnsafeBytes { LayoutLexicon.fingerprint(lowercaseUTF8: $0) }, LayoutLexicon.fingerprint("ёжик"))
+    let twoLetters = Array("обсуджления")
+    let twoLexicon = try lexicon(["обсуждения": 300])
+    expectEqual(LayoutTypoFix.twoEdits(twoLetters, table: table, lexicon: twoLexicon, deadline: 1, now: { 0 }), "обсуждения")
+    expectEqual(LayoutTypoFix.twoEdits(twoLetters, table: table, lexicon: twoLexicon, deadline: 1, now: { 2 }), nil)
+
+    let twoTyped = try strokes("обсуджления")
+    var twoPlan = LayoutCorrection(word: twoTyped, boundary: LayoutReplayStroke(LayoutStroke(49), text: " "), now: 0)
+    let twoLate = LayoutTypoFix.replacement(twoTyped, current: .russian, table: table, enabled: true, prepareInsertion: {
+        check(twoPlan.release(now: 0.05))
+        return 0.55
+    }, lexicon: twoLexicon, deadline: 0.04, now: { 0 }) { text, _ in text == "обсуждения" }
+    twoPlan.fixTypo(with: try require(twoLate.strokes))
+    check(twoPlan.typoWord != nil)
+    var twoVisible = "обсуджления "
+    check(twoPlan.perform(table: table, target: twoPlan.target(from: .russian), select: { check(false); return false }, send: { item in
+        if item.stroke.code == 51 { twoVisible.removeLast() } else { twoVisible += item.text ?? table.string([item.stroke], in: .russian) }
+        return true
+    }))
+    expectEqual(twoVisible, "обсуждения ")
+    var twoState = LayoutTypingState(report: { _ in })
+    try returnKey(&twoState)
+    try type("обсуджления", into: &twoState)
+    _ = space(&twoState)
+    twoState.correctionCompleted(twoPlan, from: .russian, table: table)
+    let twoUndo = try require(twoState.manualReplacement(current: .russian, table: table))
+    expectEqual(twoUndo.wordDeletionCount, "обсуждения".count)
+    check(twoUndo.perform(table: table, select: { _ in check(false); return false }, send: { stroke in
+        if stroke.code == 51 { twoVisible.removeLast() }
+        return true
+    }, sendText: { _, text in twoVisible += text; return true }))
+    expectEqual(twoVisible, "обсуджления ")
+    var threeOff = LayoutCorrection(word: twoTyped, boundary: LayoutReplayStroke(LayoutStroke(49), text: " "), now: 0)
+    check(threeOff.release(now: 0.05))
+    threeOff.fixTypo(with: try strokes("обсужден"))
+    check(threeOff.typoWord == nil)
 }
