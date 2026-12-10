@@ -68,11 +68,12 @@ func layoutDeletionChecks(table: LayoutTable) throws {
 
     let original = try require(table.strokes(for: "доложны", in: .russian))
     let knownTargets = try lexicon(["должны": 1000])
+    let undecided = try lexicon(["должны": 1000, "доложены": 1])
     var preparations = 0
     var time: TimeInterval = 0
     var deletionLookups = 0
     let partial = LayoutTypoFix.replacement(original, current: .russian, table: table, enabled: true,
-        prepareInsertion: { preparations += 1; return time + 0.5 }, lexicon: knownTargets, deadline: 0.04, now: { time }) { text, _ in
+        prepareInsertion: { preparations += 1; return time + 0.5 }, lexicon: undecided, deadline: 0.04, now: { time }) { text, _ in
             if text.count == original.count - 1 { deletionLookups += 1; time += 0.2 }
             return text == "доложены"
         }
@@ -81,7 +82,7 @@ func layoutDeletionChecks(table: LayoutTable) throws {
     expectEqual(preparations, 1)
     var cancelled = false
     let cancellation = LayoutTypoFix.replacement(original, current: .russian, table: table, enabled: true,
-        prepareInsertion: { 0.5 }, lexicon: knownTargets, deadline: 0.04, now: { cancelled ? .infinity : 0 }) { text, _ in
+        prepareInsertion: { 0.5 }, lexicon: undecided, deadline: 0.04, now: { cancelled ? .infinity : 0 }) { text, _ in
             if text.count == original.count - 1 { cancelled = true }
             return text == "доложены"
         }

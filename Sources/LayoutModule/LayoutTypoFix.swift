@@ -133,7 +133,7 @@ public enum LayoutTypoFix {
         }
         let confusion = originalKnown && !lexicon.isEmpty && lexicon.frequency(candidate.original, language: .russian) == 0
         let shortUnknown = !originalKnown && strokes.count < 4 && !lexicon.isEmpty
-        let shortKnown = confusion && strokes.count == 2
+        let shortKnown = confusion && (strokes.count == 2 || (!lowerKnown && typed == typed.lowercased()))
         guard !originalKnown || confusion, confusion || strokes.count >= 4 || shortUnknown, withinDeadline() else { return (nil, nil) }
         var matches: [(strokes: [LayoutStroke], frequency: Int)] = []
         var confusionMatches: [(strokes: [LayoutStroke], frequency: Int)] = []
@@ -208,38 +208,83 @@ public enum LayoutTypoFix {
             let original = table.string(strokes, in: .russian)
             let titled = original.first?.isUppercase == true && original.dropFirst() == original.dropFirst().lowercased()
             let letters = Array(candidate.original)
-            var inserted: [(text: String, frequency: Int)] = []
-            var deleted: [(text: String, frequency: Int)] = []
-            func collect(_ text: String, into results: inout [(text: String, frequency: Int)]) -> Bool {
-                guard now() < insertionDeadline else { return false }
-                guard checked.insert(text).inserted, !LayoutTypoTerms.blocks(candidate.original, replacement: text) else { return true }
-                guard let known = isKnown(text), now() < insertionDeadline else { return false }
-                if known { results.append((text, lexicon.frequency(text, language: .russian))) }
-                return true
+            var seen = Set<String>()
+            var groups: [[(text: String, frequency: Int)]] = [[], [], []]
+            func add(_ text: String, to group: Int) {
+                guard group == 2 || !checked.contains(text), seen.insert(text).inserted,
+                      !LayoutTypoTerms.blocks(candidate.original, replacement: text) else { return }
+                groups[group].append((text, lexicon.frequency(text, language: .russian)))
             }
             for index in 1..<letters.count {
                 for letter in "абвгдеёжзийклмнопрстуфхцчшщъыьэюя" {
                     var variant = letters
                     variant.insert(letter, at: index)
-                    guard collect(String(variant), into: &inserted) else { return (nil, nil) }
+                    add(String(variant), to: 0)
                 }
             }
             for index in 1..<(letters.count - 1) {
                 var variant = letters
                 variant.remove(at: index)
-                guard collect(String(variant), into: &deleted) else { return (nil, nil) }
+                add(String(variant), to: 1)
+            }
+            for index in letters.indices.dropLast() where letters[index] != letters[index + 1] {
+                var variant = letters
+                variant.swapAt(index, index + 1)
+                add(String(variant), to: 2)
+            }
+            func diagonalKnown() -> Bool? {
+                for index in strokes.indices {
+                    for code in diagonals(of: strokes[index].code, table: table) {
+                        var variant = strokes
+                        variant[index] = LayoutStroke(code)
+                        let text = table.string(variant, in: .russian).lowercased()
+                        guard !LayoutTypoTerms.blocks(candidate.original, replacement: text) else { continue }
+                        guard let known = isKnown(text), now() < insertionDeadline else { return nil }
+                        if known { return true }
+                    }
+                }
+                return false
+            }
+            var swapsBlocked: Bool?
+            func blocksSwaps() -> Bool? {
+                if swapsBlocked == nil { swapsBlocked = diagonalKnown() }
+                return swapsBlocked
+            }
+            var known: [[(text: String, frequency: Int)]] = [[], [], []]
+            let frequent = groups.enumerated().flatMap { index, group in group.filter { $0.frequency > 0 }.map { (group: index, item: $0) } }
+            var decided = false
+            if frequent.count == 1 {
+                if frequent[0].group == 2 {
+                    guard let blocked = blocksSwaps() else { return (nil, nil) }
+                    decided = !blocked
+                } else { decided = true }
+                if decided { known[frequent[0].group] = [frequent[0].item] }
+            }
+            if !decided {
+                for (index, group) in groups.enumerated() {
+                    for item in group {
+                        guard now() < insertionDeadline else { return (nil, nil) }
+                        guard let isWord = item.frequency > 0 ? true : isKnown(item.text), now() < insertionDeadline else { return (nil, nil) }
+                        if isWord { known[index].append(item) }
+                    }
+                }
+                if !known[2].isEmpty {
+                    guard let blocked = blocksSwaps() else { return (nil, nil) }
+                    if blocked { known[2] = [] }
+                }
             }
             guard now() < insertionDeadline else { return (nil, nil) }
-            let count = inserted.count + deleted.count
+            let found = known.flatMap { $0 }
+            let count = found.count
             var unique: String?
-            if count == 1 { unique = (inserted.first ?? deleted.first)?.text }
-            else if !inserted.isEmpty && !deleted.isEmpty {
+            if count == 1 { unique = found[0].text }
+            else if known.filter({ !$0.isEmpty }).count > 1 {
                 // Frequency may choose between edit classes, but never between
                 // multiple candidates within the winning class. Inspect every
                 // known competitor before accepting the tenfold advantage.
-                for (group, others) in [(inserted, deleted), (deleted, inserted)] where group.count == 1 {
+                for (index, group) in known.enumerated() where group.count == 1 {
                     let best = group[0]
-                    let otherFrequency = max(1, others.map(\.frequency).max() ?? 0)
+                    let otherFrequency = max(1, known.enumerated().filter { $0.offset != index }.flatMap { $0.element }.map(\.frequency).max() ?? 0)
                     if best.frequency >= 20, otherFrequency <= best.frequency / 10 {
                         unique = best.text
                         break
@@ -247,7 +292,7 @@ public enum LayoutTypoFix {
                 }
             }
             if unique == nil, count > 1 {
-                let used = (inserted + deleted).filter { $0.frequency > 0 }
+                let used = found.filter { $0.frequency > 0 }
                 if used.count == 1 { unique = used[0].text }
             }
             if let unique {

@@ -173,5 +173,17 @@ private func releasedTypoSearchChecks(table: LayoutTable) throws {
     let late = LayoutTypoFix.replacement(sameLength, current: .russian, table: table, enabled: true,
         prepareInsertion: { check(plan.release(now: 0.05)); return 1 }, deadline: 0.04, now: { 0.05 }) { text, _ in text == "прошел" }
     plan.fixTypo(with: try require(late.strokes))
-    check(plan.typoWord == nil, "released same-length correction remains forbidden")
+    check(plan.typoWord != nil, "released same-length correction is replayed")
+    var visible = "прощел "
+    check(plan.perform(table: table, target: plan.target(from: .russian), select: { check(false); return false }, send: { item in
+        if item.stroke.code == 51 { visible.removeLast() } else { visible += item.text ?? table.string([item.stroke], in: .russian) }
+        return true
+    }))
+    expectEqual(visible, "прошел ")
+    var pending = LayoutCorrection(word: sameLength, boundary: LayoutReplayStroke(LayoutStroke(49)), now: 0)
+    check(pending.release(now: 0.05))
+    pending.append(LayoutReplayStroke(try require(table.strokes(for: "а", in: .russian)?.first)))
+    pending.fixTypo(with: try require(late.strokes))
+    check(pending.typoWord == nil, "typed tail keeps released same-length correction forbidden")
+    try layoutReportedTypoChecks(table: table)
 }

@@ -625,13 +625,13 @@ public final class LayoutModule {
             }
             decision = .init(allowed ? .knownWord : nil)
         } else if auto && (dictionaries.count == 2 || rule == .convert || job.command) {
-            decision = job.command ? .init(rule == .keep ? nil : .knownWord) : LayoutDecision.conversion(job.plan.word, current: job.candidate.language, table: decisionTable, rule: rule, vocabulary: settings.layoutVocabulary, previousContext: previousContext, typoFix: typoFix, lexicon: lexicon, deadline: job.plan.deadline) { [self] text, language in
+            decision = job.command ? .init(rule == .keep ? nil : .knownWord) : LayoutDecision.conversion(job.plan.word, current: job.candidate.language, table: decisionTable, rule: rule, vocabulary: settings.layoutVocabulary, previousContext: previousContext, typoFix: typoFix && job.plan.startKnown, lexicon: lexicon, deadline: job.plan.deadline) { [self] text, language in
                 let known = dictionaryKnown(text, language: language) ?? false
                 answers[language] = known
                 return known
             }
         } else { decision = .init() }
-        let typo = !job.early && !job.command && !job.candidate.mixed ? LayoutTypoFix.replacement(job.plan.word, current: job.candidate.language, table: decisionTable, enabled: typoFix, layoutConverted: decision.reason != nil, prepareInsertion: { [self] in prepareInsertion(id: job.id) }, rule: rule, lexicon: lexicon, deadline: job.plan.deadline, now: { [self] in
+        let typo = !job.early && !job.command && !job.candidate.mixed ? LayoutTypoFix.replacement(job.plan.word, current: job.candidate.language, table: decisionTable, enabled: typoFix && job.plan.startKnown, layoutConverted: decision.reason != nil, prepareInsertion: { [self] in prepareInsertion(id: job.id) }, rule: rule, lexicon: lexicon, deadline: job.plan.deadline, now: { [self] in
             lock.lock(); defer { lock.unlock() }
             return correction?.id == job.id ? ProcessInfo.processInfo.systemUptime : .infinity
         }) { [self] text, language in

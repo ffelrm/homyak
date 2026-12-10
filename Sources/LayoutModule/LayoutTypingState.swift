@@ -49,6 +49,8 @@ public struct LayoutTypingState {
     private var contextHistory: [ContextStroke] = []
     private var contextPrefix = ContextPrefix()
     private var terminatedContext: LayoutWordContext = .unknown
+    private var runStartKnown = false
+    private var terminatedStartKnown = false
     private var lastKeyDown: LayoutStroke?
     private var manualTailUndo: LayoutReplacement?
     private var caseCycle: LayoutCaseCycle?
@@ -104,8 +106,9 @@ public struct LayoutTypingState {
             prefix = Array(strokes[prefixStart(before: first, table: table)..<first])
         }
         let previous = [36, 76, 48].contains(code) ? previousWordContext(before: contextHistory.count - word.strokes.count) : .unknown
+        let previousStart = [36, 76, 48].contains(code) && startKnown(at: contextHistory.count - word.strokes.count)
         let completed = keyDown(stroke, letter: letter, neutral: table.isDigit(stroke), text: table.isText(stroke), boundary: boundary, literal: letter ? nil : text, language: language, contextLetter: actualLetter, printedText: printedText ?? text)
-        if [36, 76, 48].contains(code), completed?.isEmpty == false { terminatedContext = previous }
+        if [36, 76, 48].contains(code), completed?.isEmpty == false { terminatedContext = previous; terminatedStartKnown = previousStart }
         return completed.map { $0.isEmpty ? [] : prefix + $0 }
     }
     public func commandPrefix(_ code: UInt16, flags: CGEventFlags, table: LayoutTable, language: LayoutLanguage, auto: Bool, excluded: Bool, secure: Bool) -> [LayoutStroke]? {
@@ -136,7 +139,7 @@ public struct LayoutTypingState {
             word.backspace()
             if !strokes.isEmpty { strokes.removeLast(); literals.removeLast() }
             if !contextHistory.isEmpty { contextHistory.removeLast() }
-            else { contextPrefix = ContextPrefix(value: .unknown, inWord: true) }
+            else { contextPrefix = ContextPrefix(value: .unknown, inWord: true); runStartKnown = false }
             if word.strokes.isEmpty {
                 mixedPrefix = nil
                 earlyPrefix = nil
@@ -219,6 +222,7 @@ public struct LayoutTypingState {
         contextHistory.removeAll()
         contextPrefix = ContextPrefix()
         terminatedContext = .unknown
+        runStartKnown = [.enter, .tab, .replayBoundary, .substitution].contains(reason)
         lastKeyDown = nil
         overflowed = false
     }
@@ -233,7 +237,9 @@ public struct LayoutTypingState {
                 prefix = MixedPrefix(strokes: word.strokes, language: language, original: original)
             }
         }
+        let startKnown = !midWord && (contextHistory.last.map(\.boundary) ?? runStartKnown)
         reset(reason: .layoutSwitch)
+        runStartKnown = startKnown
         mixedPrefix = prefix
         if sourceAvailable && midWord { word.markMixed() }
         return LayoutSourceChangeDiagnostic(origin: origin, midWord: midWord)
@@ -280,7 +286,7 @@ public struct LayoutTypingState {
     public mutating func correctionCompleted(_ plan: LayoutCorrection, from language: LayoutLanguage, table: LayoutTable, command: Bool = false) {
         if let fixed = plan.typoWord, let target = plan.typoLanguage {
             reset(reason: .correction)
-            if [36, 76, 48].contains(plan.boundary.stroke.code) { return }
+            if [36, 76, 48].contains(plan.boundary.stroke.code) { runStartKnown = true; return }
             for stroke in fixed { keyDown(stroke.code, flags: stroke.flags, table: table, language: target) }
             var replay = LayoutBoundaryReplay()
             let closing = ([plan.boundary] + plan.tail).map { replay.rendered($0, table: table, target: target) }
@@ -294,7 +300,7 @@ public struct LayoutTypingState {
         if let fixed = plan.typoWord {
             if fixed.count != plan.word.count {
                 reset(reason: .correction)
-                guard ![36, 76, 48].contains(plan.boundary.stroke.code) else { return }
+                guard ![36, 76, 48].contains(plan.boundary.stroke.code) else { runStartKnown = true; return }
                 for stroke in fixed { keyDown(stroke.code, flags: stroke.flags, table: table, language: language) }
                 keyDown(plan.boundary.stroke.code, flags: plan.boundary.stroke.flags, table: table, language: language, literal: plan.boundary.text)
                 let rendered = plan.word.map { LayoutReplayStroke($0, text: table.string([$0], in: language)) }
@@ -318,7 +324,7 @@ public struct LayoutTypingState {
         }
         if let original = plan.mixedOriginal {
             reset(reason: .correction)
-            if [36, 76, 48].contains(plan.boundary.stroke.code) { return }
+            if [36, 76, 48].contains(plan.boundary.stroke.code) { runStartKnown = true; return }
             for stroke in plan.word { keyDown(stroke.code, flags: stroke.flags, table: table, language: language.other) }
             for index in contextHistory.indices { contextHistory[index].language = nil }
             var replay = LayoutBoundaryReplay()
@@ -404,8 +410,19 @@ public struct LayoutTypingState {
         return true
     }
     public func correction(word: [LayoutStroke], boundary: LayoutReplayStroke, now: TimeInterval) -> LayoutCorrection {
-        let context = previousWordContext(before: LayoutCorrection(word: word, boundary: boundary, now: now))
-        return LayoutCorrection(word: word, boundary: boundary, now: now, previousContext: context)
+        let plan = LayoutCorrection(word: word, boundary: boundary, now: now)
+        return LayoutCorrection(word: word, boundary: boundary, now: now, previousContext: previousWordContext(before: plan), startKnown: wordStartKnown(before: plan))
+    }
+    public func wordStartKnown(before plan: LayoutCorrection) -> Bool {
+        if [36, 76, 48].contains(plan.boundary.stroke.code) { return terminatedStartKnown }
+        let start = contextHistory.count - plan.word.count - 1 - plan.tail.count
+        guard start >= 0, start + plan.word.count < contextHistory.count,
+              contextHistory[start..<(start + plan.word.count)].map(\.stroke) == plan.word else { return false }
+        return startKnown(at: start)
+    }
+    private func startKnown(at index: Int) -> Bool {
+        guard index >= 0, index <= contextHistory.count else { return false }
+        return index == 0 ? runStartKnown : contextHistory[index - 1].boundary
     }
     public func previousWordContext(before plan: LayoutCorrection) -> LayoutWordContext {
         if let context = plan.previousContext { return context }

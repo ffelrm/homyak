@@ -149,9 +149,11 @@ public struct LayoutCorrection {
     public private(set) var released = false
     public private(set) var cancelled = false
     public let deadline: TimeInterval
-    public init(word: [LayoutStroke], boundary: LayoutReplayStroke, now: TimeInterval, previousContext: LayoutWordContext? = nil, mixedOriginal: String? = nil) {
+    public let startKnown: Bool
+    public init(word: [LayoutStroke], boundary: LayoutReplayStroke, now: TimeInterval, previousContext: LayoutWordContext? = nil, mixedOriginal: String? = nil, startKnown: Bool = true) {
         self.word = word; self.boundary = boundary; self.deadline = now + 0.04
         self.previousContext = previousContext
+        self.startKnown = startKnown
         self.mixedOriginal = mixedOriginal
     }
     public func target(from language: LayoutLanguage) -> LayoutLanguage {
@@ -161,8 +163,8 @@ public struct LayoutCorrection {
         !cancelled && mixedOriginal == nil && wordSuffix.isEmpty && tail.isEmpty && ![36, 76, 48].contains(boundary.stroke.code)
     }
     public mutating func fixTypo(with strokes: [LayoutStroke], language: LayoutLanguage? = nil) {
-        let lengthChange = abs(strokes.count - word.count) == 1 && !strokes.isEmpty && strokes.count <= 64 && word.count <= 64 && language == nil && permitsInsertion
-        guard strokes.count == word.count || lengthChange, (!released || lengthChange), !cancelled else { return }
+        let searched = abs(strokes.count - word.count) <= 1 && !strokes.isEmpty && strokes.count <= 64 && word.count <= 64 && language == nil && permitsInsertion
+        guard strokes.count == word.count || searched, (!released || searched), !cancelled else { return }
         typoWord = strokes
         typoLanguage = language
     }
@@ -195,8 +197,8 @@ public struct LayoutCorrection {
         if released {
             var replay = LayoutBoundaryReplay()
             for item in [boundary] + tail {
-                let lengthChange = typoWord.map { abs($0.count - word.count) == 1 } ?? false
-                let rendered = lengthChange ? LayoutReplayStroke(item.stroke, text: item.text ?? table.string([item.stroke], in: target)) : replay.rendered(item, table: table, target: target)
+                let sameLayout = typoWord != nil && typoLanguage == nil
+                let rendered = sameLayout ? LayoutReplayStroke(item.stroke, text: item.text ?? table.string([item.stroke], in: target)) : replay.rendered(item, table: table, target: target)
                 if !send(rendered) { return false }
             }
         }
