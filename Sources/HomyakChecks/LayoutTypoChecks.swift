@@ -57,6 +57,12 @@ func layoutTypoChecks(table: LayoutTable) throws {
     expectEqual(try result("бажный", words: ["бражный"]).word, nil)
     expectEqual(try result("забажил", words: ["забадил"]).word, nil)
     expectEqual(try result("бажнй", words: ["бажный"]).word, "бажный")
+    expectEqual(try result("регает", words: ["решает"]).word, nil)
+    expectEqual(try result("Регает", words: ["решает"]).word, nil)
+    expectEqual(try result("зарегаю", words: ["зарегю"]).word, nil)
+    expectEqual(try result("перерегал", words: ["перерешал"]).word, nil)
+    expectEqual(try result("регамент", words: ["регламент"]).word, "регламент")
+    expectEqual(try result("решаеь", words: ["решает"]).word, "решает")
     expectEqual(try result("фичк", words: ["фичу"]).word, "фичу")
     expectEqual(try result("нимбус", words: ["нимбкс"]).word, "нимбкс")
     let parts: Set<String> = ["что", "то", "кое", "третьих"]
