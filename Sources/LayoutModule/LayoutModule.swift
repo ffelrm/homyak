@@ -44,6 +44,7 @@ public final class LayoutModule {
     private var retry: Timer?
     private var observers: [NSObjectProtocol] = []
     private var workspaceObserver: NSObjectProtocol?
+    private var terminationObserver: NSObjectProtocol?
     private var sourceObservers: [NSObjectProtocol] = []
     private var state = LayoutTypingState()
     private lazy var learning = LayoutLearning(vocabulary: settings.layoutVocabulary, settle: { work in DispatchQueue.main.async(execute: work) })
@@ -107,7 +108,7 @@ public final class LayoutModule {
         lock.stateIsActive = { [weak self] in self?.hasMouseState ?? false }
     }
     private var hasMouseState: Bool {
-        spaceHold.hasPendingSpace || inputContext || state.hasCaseCycle || state.mixedLayout || !state.strokes.isEmpty || state.overflowed || !state.word.strokes.isEmpty || state.word.blocked || state.word.undo != nil || busy || selection != nil || manualApplying || retainedQueue.isPending || activationGate.waiting
+        spaceHold.hasPendingSpace || inputContext || state.watchesMouse || busy || selection != nil || manualApplying || retainedQueue.isPending || activationGate.waiting
     }
     public var status: String? {
         lock.lock(); defer { lock.unlock() }
@@ -148,6 +149,11 @@ public final class LayoutModule {
             self?.refreshSource()
             self?.refresh()
         }
+        terminationObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] notification in
+            guard let self, let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            self.lock.lock(); defer { self.lock.unlock() }
+            self.appResume.forget(app.processIdentifier)
+        }
         for name in [kTISNotifySelectedKeyboardInputSourceChanged as String, kTISNotifyEnabledKeyboardInputSourcesChanged as String] {
             sourceObservers.append(DistributedNotificationCenter.default().addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in self?.refreshSource() })
         }
@@ -173,6 +179,7 @@ public final class LayoutModule {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers.removeAll()
         if let workspaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver) }
+        if let terminationObserver { NSWorkspace.shared.notificationCenter.removeObserver(terminationObserver) }
         for observer in sourceObservers { DistributedNotificationCenter.default().removeObserver(observer) }
         sourceObservers.removeAll()
         hotkeys.unregister(id: "layout.case")

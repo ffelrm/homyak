@@ -53,6 +53,14 @@ func layoutAppResumeChecks(table: LayoutTable) throws {
     memory.commandTab(from: 1, startKnown: true)
     check(!memory.switched(from: 1, to: nil, startKnown: false, now: 15))
     check(memory.remembers(1))
+    check(!memory.switched(from: nil, to: 2, startKnown: false, now: 16))
+    var reused = memory
+    reused.commandTab(from: 2, startKnown: false)
+    check(reused.switched(from: 2, to: 1, startKnown: false, now: 17))
+    memory.forget(1)
+    check(!memory.remembers(1))
+    memory.commandTab(from: 2, startKnown: false)
+    check(!memory.switched(from: 2, to: 1, startKnown: false, now: 17), "a quit app's pid reused by another app is not resumed")
 
     func type(_ text: String, into state: inout LayoutTypingState) throws {
         for stroke in try require(table.strokes(for: text, in: .russian)) { state.keyDown(stroke.code, flags: stroke.flags, table: table, language: .russian) }
@@ -81,6 +89,17 @@ func layoutAppResumeChecks(table: LayoutTable) throws {
     state.keyDown(49, flags: [], table: table, language: .russian)
     check(state.startKnownAtCursor, "a space after a word starts the next one")
 
+    var watched = LayoutTypingState(report: { _ in })
+    check(!watched.watchesMouse)
+    watched.reset(reason: .appSwitch)
+    check(!watched.watchesMouse)
+    watched.resumeAtWordStart()
+    check(watched.watchesMouse, "a resumed word start lets the next click reset it")
+    watched.reset(reason: .click)
+    check(!watched.watchesMouse)
+    watched.keyDown(36, flags: [], table: table, language: .russian)
+    watched.resetForLayoutSwitch(via: .tis)
+    check(watched.watchesMouse, "a word start kept across a layout switch lets the next click reset it")
     check(try !wordStart { state in state.reset(reason: .appSwitch) })
     check(try wordStart { state in state.reset(reason: .appSwitch); state.resumeAtWordStart() }, "resumed app fixes the first word")
     var partial = LayoutTypingState(report: { _ in })

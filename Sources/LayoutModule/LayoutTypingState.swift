@@ -230,6 +230,9 @@ public struct LayoutTypingState {
         !overflowed && !contextCompacted && !mixedLayout && !word.blocked && word.strokes.isEmpty && mixedPrefix == nil
             && (contextHistory.last.map(\.boundary) ?? runStartKnown)
     }
+    public var watchesMouse: Bool {
+        hasCaseCycle || mixedLayout || !strokes.isEmpty || overflowed || !word.strokes.isEmpty || word.blocked || word.undo != nil || startKnownAtCursor
+    }
     public mutating func resumeAtWordStart() {
         guard strokes.isEmpty, contextHistory.isEmpty, word.strokes.isEmpty, !word.blocked, !mixedLayout, !overflowed else { return }
         runStartKnown = true
