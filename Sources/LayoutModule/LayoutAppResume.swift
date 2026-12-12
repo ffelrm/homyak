@@ -22,7 +22,14 @@ public struct LayoutAppResume {
         leave = pid.map { .click(pid: $0, startKnown: startKnown, at: now) }
     }
     public mutating func typed() { leave = nil }
-    public mutating func forget(_ pid: pid_t) { known.remove(pid) }
+    public mutating func forget(_ pid: pid_t) {
+        known.remove(pid)
+        if current == pid { current = nil }
+        switch leave {
+        case .commandTab(pid, _)?, .click(pid, _, _)?: leave = nil
+        default: break
+        }
+    }
     public mutating func passedUntracked() { untracked = true }
     public mutating func switched(from previous: pid_t?, to pid: pid_t?, startKnown: Bool, now: TimeInterval) -> Bool {
         defer { leave = nil; untracked = false }

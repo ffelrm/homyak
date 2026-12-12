@@ -62,6 +62,25 @@ func layoutAppResumeChecks(table: LayoutTable) throws {
     memory.commandTab(from: 2, startKnown: false)
     check(!memory.switched(from: 2, to: 1, startKnown: false, now: 17), "a quit app's pid reused by another app is not resumed")
 
+    for leaving in ["command tab", "click", "state"] {
+        var quitting = LayoutAppResume()
+        check(!quitting.switched(from: nil, to: 5, startKnown: false, now: 0))
+        if leaving == "command tab" { quitting.commandTab(from: 5, startKnown: true) }
+        if leaving == "click" { quitting.click(in: 5, startKnown: true, now: 1) }
+        quitting.forget(5)
+        check(!quitting.switched(from: 5, to: 6, startKnown: true, now: 1.2))
+        check(!quitting.remembers(5), "an app forgotten before its switch is not stored again (\(leaving))")
+        quitting.commandTab(from: 6, startKnown: false)
+        check(!quitting.switched(from: 6, to: 5, startKnown: false, now: 2), "a reused pid after a quit during the switch is not resumed (\(leaving))")
+    }
+    var quitAfter = LayoutAppResume()
+    check(!quitAfter.switched(from: nil, to: 5, startKnown: false, now: 0))
+    quitAfter.commandTab(from: 5, startKnown: true)
+    check(!quitAfter.switched(from: 5, to: 6, startKnown: false, now: 1))
+    quitAfter.forget(5)
+    quitAfter.commandTab(from: 6, startKnown: false)
+    check(!quitAfter.switched(from: 6, to: 5, startKnown: false, now: 2), "an app forgotten after its switch is not resumed")
+
     func type(_ text: String, into state: inout LayoutTypingState) throws {
         for stroke in try require(table.strokes(for: text, in: .russian)) { state.keyDown(stroke.code, flags: stroke.flags, table: table, language: .russian) }
     }
