@@ -26,6 +26,7 @@ func layoutChecks() throws {
     try layoutUnicodeChecks(table: table)
     layoutDiagnosticsChecks()
     try layoutResetChecks(table: table)
+    try layoutAppResumeChecks(table: table)
     layoutTapLatencyChecks()
     try layoutSafetyChecks(table: table)
     let russianWords: Set<String> = ["привет", "как", "будет", "люблю"]

@@ -25,6 +25,7 @@ public enum LayoutLogEvent: String, CaseIterable {
     case command = "run reset: command"
     case control = "run reset: control"
     case appSwitch = "run reset: app switch"
+    case resumeAfterCommandTab = "run resume: command tab"
     case layoutSwitch = "run reset: layout switch"
     case mixedLayout = "boundary: skip mixed layout"
     case secureReset = "run reset: secure"

@@ -56,6 +56,8 @@ public final class LayoutModule {
     private var currentLanguage: LayoutLanguage?
     private var expectedSource: LayoutLanguage?
     private var currentPID: pid_t?
+    private var appResume = LayoutAppResume()
+    private var resumableStart: Bool { state.startKnownAtCursor && !busy && !retainedQueue.isPending }
     private var auto = true
     private var typoFix = false
     private var keepQuotes = true
@@ -226,8 +228,14 @@ public final class LayoutModule {
         diagnostics.updateInactive(reason)
     }
     private func invalidate(reason: LayoutLogEvent? = nil, sourceOrigin: LayoutSourceOrigin? = nil, resetReason: LayoutEmptyWordReason? = nil) {
+        let leaving = reason == .appSwitch && resumableStart
         if let reason, reason != .layoutSwitch { LayoutDiagnostics.emit(reason) }
         cancelPending(reason: reason == .appSwitch ? .correctionApp : reason == .layoutSwitch ? .correctionLayout : nil, resetReason: resetReason ?? .reset(reason), sourceOrigin: sourceOrigin)
+        guard reason == .appSwitch else { return }
+        let resume = appResume.switched(from: currentPID, to: LayoutFrontmost.shared.pid, startKnown: leaving, now: ProcessInfo.processInfo.systemUptime)
+        guard resume, !retainedQueue.isPending, !IsSecureEventInputEnabled() else { return }
+        state.resumeAtWordStart()
+        LayoutDiagnostics.emit(.resumeAfterCommandTab)
     }
     private func armWatchdog() {
         let previous = watchdog.id
@@ -369,8 +377,22 @@ public final class LayoutModule {
             diagnostics.reset(.secure)
             return Unmanaged.passUnretained(event)
         }
+        noteResumeInput(type, event)
         if spaceHold.receive(type, event, pid: LayoutFrontmost.shared.activation.retainedRecipient(for: event).pid) { return nil }
         return receiveAfterSpace(type, event)
+    }
+    private func noteResumeInput(_ type: CGEventType, _ event: CGEvent) {
+        switch type {
+        case .keyDown:
+            let modifiers = event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskSecondaryFn])
+            if event.getIntegerValueField(.keyboardEventKeycode) == 48, modifiers == .maskCommand {
+                appResume.commandTab(from: currentPID, startKnown: resumableStart)
+            } else { appResume.typed() }
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            appResume.click(in: currentPID, startKnown: resumableStart, now: ProcessInfo.processInfo.systemUptime)
+        default:
+            break
+        }
     }
     private func receiveAfterSpace(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         let allowOptionTap = !busy && !retainedQueue.isPending
@@ -1011,6 +1033,7 @@ public final class LayoutModule {
                 self.activationGate.confirmed()
             }
         }
+        if event.type == .keyDown { appResume.passedUntracked() }
         diagnostics.reset(.activationAdmission)
         return false
     }

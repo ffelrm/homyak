@@ -226,6 +226,14 @@ public struct LayoutTypingState {
         lastKeyDown = nil
         overflowed = false
     }
+    public var startKnownAtCursor: Bool {
+        !overflowed && !contextCompacted && !mixedLayout && !word.blocked && word.strokes.isEmpty && mixedPrefix == nil
+            && (contextHistory.last.map(\.boundary) ?? runStartKnown)
+    }
+    public mutating func resumeAtWordStart() {
+        guard strokes.isEmpty, contextHistory.isEmpty, word.strokes.isEmpty, !word.blocked, !mixedLayout, !overflowed else { return }
+        runStartKnown = true
+    }
     @discardableResult public mutating func resetForLayoutSwitch(via origin: LayoutSourceOrigin, sourceAvailable: Bool = true) -> LayoutSourceChangeDiagnostic {
         let midWord = mixedLayout || !word.strokes.isEmpty
         var prefix: MixedPrefix?
