@@ -79,6 +79,7 @@ MainActor.assumeIsolated {
             layoutQueueChecks()
             layoutDiagnosticsChecks()
         })],
+        "--history-full-search-checks": [("filter", filteringAndSorting), ("snippet search", snippetSearchChecks), ("full history search", historySearchChecks)],
         "--history-key-file-checks": [("history key file", historyKeyFileChecks)],
         "--update-now-checks": [("update now", updateNowChecks), ("update settings", updateSettingsChecks)],
         "--settings-help-checks": [("settings help", settingsHelpChecks)],
@@ -206,7 +207,7 @@ MainActor.assumeIsolated {
         ("selection", representationSelection), ("files", filePathsAndPrimaryLimit),
         ("upsert", upsertAndOrdering), ("representations", representationsAndCascade),
         ("prune", pruningAndClearing), ("sql", sqlTextAndUnicode),
-        ("filter", filteringAndSorting), ("settings", settingsDefaultsAndNotification), ("hotkey conflicts", hotkeyConflictChecks),
+        ("filter", filteringAndSorting), ("full history search", historySearchChecks), ("settings", settingsDefaultsAndNotification), ("hotkey conflicts", hotkeyConflictChecks),
         ("pin shortcut", pinShortcutChecks), ("secrets", secretPatterns), ("encryption", encryptionChecks),
         ("paste protection", pasteProtection), ("budget", historyBudget),
         ("expiry", secretExpiry), ("bounded reading", boundedReading),

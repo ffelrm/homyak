@@ -14,7 +14,7 @@ public func historyPanelSize(visibleFrame: CGRect) -> CGSize {
     private let panel: HistoryPanel
     private let model: HistoryModel
     public var window: NSWindow { panel }
-    public var isReady: Bool { !panel.previewPending && !model.thumbnailsPending }
+    public var isReady: Bool { !model.searchPending && !panel.previewPending && !model.thumbnailsPending }
     public var visibleFrame: CGRect {
         get { panel.visibleFrameForRendering ?? .zero }
         set { panel.visibleFrameForRendering = newValue }

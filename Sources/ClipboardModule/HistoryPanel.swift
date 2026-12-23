@@ -478,6 +478,7 @@ private final class PreviewRequests: @unchecked Sendable {
     private var contentWidth: NSLayoutConstraint!
     private var contentHeight: NSLayoutConstraint!
     private var fitting = false
+    private var selectionBeforeSearch: Set<String>?
     private var displayedTab: HistoryTab = .recent
     private var displayedNearbyID: Int64?
     var rowKeysForRendering: [String] { rows.map(\.key) }
@@ -924,7 +925,8 @@ private final class PreviewRequests: @unchecked Sendable {
         let changedTab = displayedTab != model.tab
         displayedTab = model.tab
         if changedTab { textPreviewContent = nil }
-        let previous = changedTab ? Set<String>() : Set(table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].key : nil })
+        let previous = changedTab ? Set<String>() : (selectionBeforeSearch ?? Set(selectedRowKeysForRendering))
+        selectionBeforeSearch = model.searchPending ? previous : nil
         tabs.selectedTab = model.tab
         let pinnedCount = model.pinnedCount
         tabs.updatePinnedCount(pinnedCount)
@@ -943,6 +945,9 @@ private final class PreviewRequests: @unchecked Sendable {
             if !pinnedMatches.isEmpty { rows += [.heading("Закреплённые")] + pinnedMatches.map { .clip($0) } }
             if !rows.isEmpty, !clips.isEmpty { rows.append(.heading("История")) }
             rows += clips.map { .clip($0) }
+            if let result = model.searchResult, result.query != model.query.trimmingCharacters(in: .whitespacesAndNewlines) {
+                rows.insert(.heading("Другая раскладка · " + String(result.query.prefix(60))), at: 0)
+            }
         }
         refreshing = true
         table.reloadData()
@@ -962,7 +967,8 @@ private final class PreviewRequests: @unchecked Sendable {
         listBottom.constant = otherCount == 0 ? -4 : -32
         empty.stringValue = searching ? "Ничего не найдено" : (model.tab == .recent ? "История пуста" : "Нет закреплённых записей")
         empty.isHidden = rows.contains { $0.selectable }
-        emptyHint.isHidden = empty.isHidden
+        emptyHint.isHidden = empty.isHidden || model.searchPending
+        if model.searchPending { empty.stringValue = "Поиск…" }
         let emptyHistory = model.records.isEmpty && model.query.isEmpty && !empty.isHidden
         divider.isHidden = emptyHistory
         NSLayoutConstraint.deactivate([emptyLeftCenter, emptyFullCenter])
@@ -1051,9 +1057,9 @@ private final class PreviewRequests: @unchecked Sendable {
             let cell = HistoryCell()
             cell.check.isHidden = table.selectedRowIndexes.count <= 1 || !table.selectedRowIndexes.contains(row)
             cell.icon.image = NSImage(systemSymbolName: "text.badge.plus", accessibilityDescription: nil)
-            let titleMatches = model.query.split(whereSeparator: { $0.isWhitespace }).contains { snippet.title.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-            let title = titleMatches || model.query.isEmpty ? snippet.title : String(snippetDisplayText(snippet.text).prefix(4000))
-            cell.setTitle(historySearchTitle(title, query: model.query), query: model.query)
+            let titleMatches = model.effectiveQuery.split(whereSeparator: { $0.isWhitespace }).contains { snippet.title.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+            let title = titleMatches || model.effectiveQuery.isEmpty ? snippet.title : String(snippetDisplayText(snippet.text).prefix(4000))
+            cell.setTitle(historySearchTitle(title, query: model.effectiveQuery), query: model.effectiveQuery)
             cell.onDelete = { [weak self] in self?.deleteValues([.snippet(snippet)]) }
             cell.singleLine = true
             let ordinal = rows[...row].filter { $0.selectable }.count
@@ -1076,7 +1082,7 @@ private final class PreviewRequests: @unchecked Sendable {
             if record.kind == .url, record.expires == nil, let url = URLComponents(string: record.text), let host = url.host {
                 title = host + url.percentEncodedPath
             }
-            cell.setTitle(historySearchTitle(String(title.prefix(4000)), query: model.query), query: model.query)
+            cell.setTitle(historySearchTitle(String(title.prefix(4000)), query: model.effectiveQuery), query: model.effectiveQuery)
             let copiedAt = historyTimeText(Date(timeIntervalSince1970: model.nearbyID == nil ? record.used : record.created))
             cell.detail.stringValue = model.isPendingUnpin(record) ? "Откреплено · \(copiedAt)" : copiedAt
             cell.type.image = typeSymbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
@@ -1186,8 +1192,22 @@ private final class PreviewRequests: @unchecked Sendable {
         }
         let content = TextPreviewContent(keys: table.selectedRowIndexes.map { rows[$0].key }, text: text, records: records, code: code)
         let existing = content == textPreviewContent ? preview.subviews.first as? PreviewTextScroll : nil
-        if existing != nil && textPreviewQuery == model.query { return }
-        let attributed = NSMutableAttributedString(attributedString: historyHighlightedText(text, query: model.query, code: code))
+        if existing != nil && textPreviewQuery == model.effectiveQuery { return }
+        let attributed = NSMutableAttributedString(attributedString: historyHighlightedText(text, query: model.effectiveQuery, code: code))
+        // Highlight the first hit for each word beyond the bounded highlighting pass.
+        // Only use offsets for an unmodified single body, never a masked or joined preview.
+        if content.keys.count == 1, let result = model.searchResult {
+            let hits: [NSRange]?
+            switch rows[table.selectedRow] {
+            case .clip(let clip) where clip.expires == nil: hits = result.clips[clip.id]
+            case .snippet(let snippet) where snippet.text == text: hits = result.snippets[snippet.id]
+            default: hits = nil
+            }
+            let font = code ? NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold) : NSFont.systemFont(ofSize: 13, weight: .semibold)
+            for hit in hits ?? [] where NSMaxRange(hit) <= attributed.length {
+                attributed.addAttribute(.font, value: font, range: hit)
+            }
+        }
         var offset = 0
         for record in records.dropLast() {
             offset += (record as NSString).length
@@ -1199,7 +1219,7 @@ private final class PreviewRequests: @unchecked Sendable {
             }
             offset += 1
         }
-        textPreviewQuery = model.query
+        textPreviewQuery = model.effectiveQuery
         let typesetter = URLTypesetter()
         typesetter.prepare(attributed)
         if let scroll = existing, let view = scroll.documentView as? PreviewTextView {
@@ -1278,7 +1298,13 @@ private final class PreviewRequests: @unchecked Sendable {
             (table.view(atColumn: 0, row: index, makeIfNecessary: false) as? HistoryCell)?.check.isHidden = table.selectedRowIndexes.count <= 1 || !table.selectedRowIndexes.contains(index)
         }
         previewHeading.isHidden = true
-        metadata.isHidden = false
+        preview.isHidden = model.searchPending
+        metadata.isHidden = model.searchPending
+        if model.searchPending {
+            insertButton.isEnabled = false
+            textOnlyButton.isEnabled = false
+            return
+        }
         let selection = selectedValues
         let canInsert = !selection.isEmpty && (selection.count == 1 || canJoinSelection)
         insertButton.isEnabled = canInsert
