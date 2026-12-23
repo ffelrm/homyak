@@ -7,6 +7,7 @@ enum HistorySelection: Sendable { case clip(ClipRecord), snippet(Snippet) }
 private struct PasteRequest: Sendable {
     let changeCount: Int
     let pid: Int32?
+    let focus: PasteFocus
     let records: [ClipRecord]
     var expires: Double? { earliestExpiry(records.map(\.expires)) }
 }
@@ -27,6 +28,7 @@ private struct PasteRequest: Sendable {
     private var recordingHotkey = false
     public private(set) var snippetHotkeyErrors: [Int64: String] = [:]
     private var targetPID: Int32?
+    private var targetFocus: PasteFocus = .unavailable
     private let actionQueue = DispatchQueue(label: "local.pult.clipboard.actions", qos: .userInitiated)
     public private(set) var recordingStopped = false
     public var onStatusChange: (() -> Void)?
@@ -120,12 +122,27 @@ private struct PasteRequest: Sendable {
         guard !stopped, settings.clipboardEnabled else { return }
         MainStallWatchdog.shared.record(.history)
         let target = NSWorkspace.shared.frontmostApplication
-        targetPID = target?.processIdentifier
+        if !isHistoryOpen || targetPID != target?.processIdentifier {
+            targetPID = target?.processIdentifier
+            targetFocus = .capture(pid: targetPID)
+        }
         if panel == nil {
-            panel = HistoryPanel(model: model, settings: settings, paste: { [weak self] selection, textOnly in self?.paste(selection, textOnly: textOnly) }, snippet: { [weak self] snippet in self?.pasteSnippet(snippet, expectedPID: self?.targetPID) }, action: { [weak self] action, record in self?.perform(action, record: record) }, createSnippet: { [weak self] draft in self?.onCreateSnippet?(draft) }, copy: { [weak self] selection in self?.paste(selection, textOnly: false, copyOnly: true) })
+            panel = HistoryPanel(model: model, settings: settings, paste: { [weak self] selection, textOnly in
+                self?.paste(selection, textOnly: textOnly)
+            }, snippet: { [weak self] snippet in
+                guard let self else { return }
+                self.pasteSnippet(snippet, expectedPID: self.targetPID, focus: self.targetFocus)
+            }, action: { [weak self] action, record in
+                self?.perform(action, record: record)
+            }, createSnippet: { [weak self] draft in
+                self?.onCreateSnippet?(draft)
+            }, copy: { [weak self] selection in
+                self?.paste(selection, textOnly: false, copyOnly: true)
+            })
         }
         panel?.setPasteDestination(name: target?.localizedName, bundleID: target?.bundleIdentifier, icon: target?.icon)
         model.reload()
+        panel?.setPasteFocus(targetFocus)
         panel?.show()
     }
 
@@ -157,8 +174,8 @@ private struct PasteRequest: Sendable {
     public var isPaused: Bool { settings.recordingPaused }
     public func clearHistory() { model.mutate { try $0.clearUnpinned() } }
 
-    private func request(records: [ClipRecord], pid: Int32?) -> PasteRequest {
-        PasteRequest(changeCount: NSPasteboard.general.changeCount, pid: pid, records: records)
+    private func request(records: [ClipRecord], pid: Int32?, focus: PasteFocus) -> PasteRequest {
+        PasteRequest(changeCount: NSPasteboard.general.changeCount, pid: pid, focus: focus, records: records)
     }
 
     private func cancelExpired(_ request: PasteRequest) -> Bool {
@@ -173,7 +190,7 @@ private struct PasteRequest: Sendable {
         guard !selection.isEmpty else { return }
         let records = selection.compactMap { value -> ClipRecord? in if case .clip(let record) = value { return record }; return nil }
         guard !textOnly || !records.contains(where: { $0.kind == .image }) else { return }
-        let request = request(records: records, pid: copyOnly ? NSWorkspace.shared.frontmostApplication?.processIdentifier : targetPID)
+        let request = request(records: records, pid: copyOnly ? NSWorkspace.shared.frontmostApplication?.processIdentifier : targetPID, focus: targetFocus)
         panel?.orderOut(nil)
         let store = model.store
         model.workQueue.async { [weak self] in
@@ -222,10 +239,14 @@ private struct PasteRequest: Sendable {
             logger.error("Clipboard write failed")
             return false
         }
-        if copyOnly { return true }
+        if copyOnly || request.focus == .permissionRequired { return true }
         let expectedChangeCount = pasteboard.changeCount
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, logger] in
             guard let self, !self.stopped, self.settings.clipboardEnabled, !self.cancelExpired(request) else { return }
+            guard !self.isHistoryOpen, request.focus.allowsPaste(current: .capture(pid: request.pid)) else {
+                logger.notice("Paste cancelled: focus changed or could not be verified")
+                return
+            }
             guard shouldPaste(expectedChangeCount: expectedChangeCount, actualChangeCount: NSPasteboard.general.changeCount, expectedPID: request.pid, actualPID: NSWorkspace.shared.frontmostApplication?.processIdentifier, expires: request.expires) else {
                 logger.notice("Paste cancelled: clipboard or foreground application changed")
                 return
@@ -236,7 +257,7 @@ private struct PasteRequest: Sendable {
     }
 
     private func perform(_ action: ClipboardAction, record: ClipRecord) {
-        let request = request(records: [record], pid: targetPID)
+        let request = request(records: [record], pid: targetPID, focus: targetFocus)
         panel?.orderOut(nil)
         let store = model.store
         let maxBytes = settings.maxClipMegabytes * 1024 * 1024
@@ -322,7 +343,8 @@ private struct PasteRequest: Sendable {
                 let id = "clipboard.snippet.\(snippet.id)"
                 if !hotkeys.register(id: id, combo: combo, handler: { [weak self] in
                     guard let self else { return }
-                    self.pasteSnippet(snippet, expectedPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+                    let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                    self.pasteSnippet(snippet, expectedPID: pid, focus: .capture(pid: pid))
                 }) {
                     snippetHotkeyErrors[snippet.id] = "Сочетание \(combo.displayString) занято. Выберите другое."
                 } else { snippetHotkeyIDs.append(id) }
@@ -332,8 +354,8 @@ private struct PasteRequest: Sendable {
         NotificationCenter.default.post(name: .homyakSnippetsDidChange, object: self)
     }
 
-    private func pasteSnippet(_ snippet: Snippet, expectedPID: Int32?) {
-        let request = request(records: [], pid: expectedPID)
+    private func pasteSnippet(_ snippet: Snippet, expectedPID: Int32?, focus: PasteFocus) {
+        let request = request(records: [], pid: expectedPID, focus: focus)
         panel?.orderOut(nil)
         write([[Representation(type: "public.utf8-plain-text", data: Data(snippet.text.utf8))]], request: request)
     }

@@ -112,7 +112,7 @@ private final class SettingsHelpDefaults: UserDefaults {
     }
     let expected: [(String, Set<SettingsHelpTopic>)] = [
         ("general", [.modules, .brath, .recordingPause, .localStorage, .automaticUpdates, .screenPermission, .inputPermission, .accessibilityPermission]),
-        ("clipboard", [.clipboardShortcut, .retention, .itemCount, .itemSize, .historySize, .clipboardExclusions, .snippets]),
+        ("clipboard", [.clipboardShortcut, .singleClickPaste, .retention, .itemCount, .itemSize, .historySize, .clipboardExclusions, .snippets]),
         ("screenshots", [.screenshotShortcut, .videoShortcut, .dimming]),
         ("layout", [.autoSwitch, .keepQuotes, .typoFix, .optionKey, .caseShortcut, .layoutExclusions, .wordRules, .ruleSources])
     ]
@@ -137,7 +137,7 @@ private final class SettingsHelpDefaults: UserDefaults {
     }
     validate(buttons(in: try require(snippetPanel.contentView)), expected: [.snippetShortcut])
     expectEqual(covered, Set(SettingsHelpTopic.allCases))
-    expectEqual(covered.count, 27)
+    expectEqual(covered.count, 28)
     settings.layoutVocabulary.flush()
     settle()
     let snapshot = defaults.dictionaryRepresentation()

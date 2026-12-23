@@ -86,6 +86,7 @@ MainActor.assumeIsolated {
         "--settings-frame-checks": [("settings frames", settingsFrameChecks)],
         "--lifecycle-checks": [("lifecycle", lifecycleChecks)],
         "--history-search-checks": [("history tabs", historyTabChecks), ("history preview", historyPreviewChecks)],
+        "--focused-paste-checks": [("focused paste", focusedPasteChecks), ("paste protection", pasteProtection), ("settings", settingsDefaultsAndNotification)],
         "--history-nearby-checks": [("history nearby", historyNearbyChecks)],
         "--whats-new-checks": [("whats new", whatsNewChecks)],
         "--clipboard-snippet-checks": [("hotkeys", reviewHotkeyRegressions), ("snippet conflicts", reviewSnippetSaveConflicts), ("snippets", snippetChecks)]
@@ -190,6 +191,7 @@ MainActor.assumeIsolated {
         ("layout typo", { try layoutTypoChecks(table: LayoutTable()) }), ("layout learning", layoutLearningChecks), ("layout", layoutChecks), ("layout selection", layoutSelectionChecks), ("layout queue", layoutQueueChecks), ("layout keyboard safety", layoutKeyboardSafetyChecks),
         ("round5 secret representations", round5SecretRepresentations), ("round5 secret duplicate", round5SecretDuplicate),
         ("round4 deletion paths", round4DeletionPaths), ("round4 busy deletion", round4BusyDeletion), ("round4 guards", round4Guards), ("round4 snapshots", round4Snapshots), ("round4 duplicates", round4Duplicates), ("round4 physical deletion", round4PhysicalDeletion),
+        ("focused paste", focusedPasteChecks),
         ("history panel", historyPanelChecks),
         ("history interactions", historyInteractionChecks),
         ("history nearby", historyNearbyChecks),
