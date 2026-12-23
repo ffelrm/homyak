@@ -85,6 +85,7 @@ MainActor.assumeIsolated {
         "--settings-selection-checks": [("settings selection", settingsSelectionChecks), ("settings review", settingsReviewChecks)],
         "--settings-frame-checks": [("settings frames", settingsFrameChecks)],
         "--lifecycle-checks": [("lifecycle", lifecycleChecks)],
+        "--history-interaction-checks": [("history interactions", historyInteractionChecks), ("history retention", historyRetentionChecks)],
         "--history-search-checks": [("history tabs", historyTabChecks), ("history preview", historyPreviewChecks)],
         "--history-nearby-checks": [("history nearby", historyNearbyChecks)],
         "--whats-new-checks": [("whats new", whatsNewChecks)],

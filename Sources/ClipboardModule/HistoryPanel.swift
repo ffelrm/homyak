@@ -848,6 +848,9 @@ private final class PreviewRequests: @unchecked Sendable {
                 if let record = selectedRecord { model.togglePin(record) }; return true
             }
             if code == kVK_Delete {
+                // The field editor owns ⌘⌫ while editing a query, even with a selected result.
+                guard firstResponder === table else { return false }
+                guard !event.isARepeat else { return true }
                 deleteValues(selectedValues); return true
             }
             for (physical, character, action) in [(kVK_ANSI_L, "l", ClipboardAction.layout), (kVK_ANSI_U, "u", .cleanLink), (kVK_ANSI_T, "t", .recognizeText)] {
@@ -1134,7 +1137,7 @@ private final class PreviewRequests: @unchecked Sendable {
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        add("Удалить", key: "\u{8}", tag: 8)
+        add("Удалить", key: "\u{8}", modifiers: [.command], tag: 8)
         return menu
     }
     @objc private func contextAction(_ sender: NSMenuItem) {
@@ -1160,12 +1163,25 @@ private final class PreviewRequests: @unchecked Sendable {
         if actions.indices.contains(sender.tag), table.selectedRowIndexes.count == 1, let record = selectedRecord, actionAllowed(actions[sender.tag], record: record) { action(actions[sender.tag], record) }
     }
 
+    var confirmDeletionForRendering: ((NSAlert) -> Bool)?
+
+    private func confirmSnippetDeletion(count: Int, clips: Int) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = clips > 0 ? "Удалить выбранные записи и шаблоны?" :
+            (count == 1 ? "Удалить шаблон?" : "Удалить выбранные шаблоны?")
+        alert.informativeText = "Шаблонов: \(count). Записей истории: \(clips). Это действие нельзя отменить."
+        alert.addButton(withTitle: "Отмена").keyEquivalent = "\r"
+        alert.addButton(withTitle: "Удалить").hasDestructiveAction = true
+        if let confirmDeletionForRendering { return confirmDeletionForRendering(alert) }
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
     private func deleteValues(_ values: [HistorySelection]) {
         let records = values.compactMap { if case .clip(let record) = $0 { return record }; return nil }
         let snippets = values.compactMap { if case .snippet(let snippet) = $0 { return snippet }; return nil }
+        guard snippets.isEmpty || confirmSnippetDeletion(count: snippets.count, clips: records.count) else { return }
         model.mutate { store in
-            for record in records { try store.delete(id: record.id) }
-            for snippet in snippets { try store.deleteSnippet(id: snippet.id) }
+            try store.deleteSelection(records: records, snippets: snippets)
         }
         if !snippets.isEmpty { model.reloadSnippets() }
     }
@@ -1475,7 +1491,7 @@ private final class PreviewRequests: @unchecked Sendable {
         trash.image = NSImage(systemSymbolName: "trash", accessibilityDescription: "Удалить")
         trash.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .regular)
         trash.identifier = NSUserInterfaceItemIdentifier("historyDelete")
-        trash.toolTip = "Удалить (⌫)"
+        trash.toolTip = "Удалить (⌘⌫ в списке)"
         trash.target = self
         trash.action = #selector(deleteRecord)
         trash.isHidden = true

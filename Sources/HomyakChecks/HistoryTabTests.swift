@@ -49,6 +49,7 @@ import ClipboardModule
         expectEqual(model.records.first(where: { $0.id == id })?.pinned, pinned)
     }
     expectEqual(pinnedTab.attributedTitle.string, "Закреплённые 10")
+    try historyDeleteFocusChecks()
     try shortcutChecks(Array(recent.reversed()))
     pinnedTab.performClick(nil)
     expectEqual(model.tab, .pinned)

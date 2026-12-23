@@ -452,6 +452,32 @@ public final class ClipStore: @unchecked Sendable {
         try run("DELETE FROM presentation_holds WHERE NOT EXISTS (SELECT 1 FROM clips WHERE clips.id=presentation_holds.id AND clips.hash=presentation_holds.hash AND clips.created=presentation_holds.created)")
     }
 
+    // A confirmation dialog can outlive the selection. SQLite can reuse a deleted row id.
+    func deleteSelection(records: [ClipRecord], snippets: [Snippet]) throws {
+        try queue.sync {
+            try transaction {
+                for record in records {
+                    try statement("DELETE FROM clips WHERE id=? AND hash=? AND created=?") { stmt in
+                        try check(sqlite3_bind_int64(stmt, 1, record.id))
+                        try bind(record.hash, to: 2, in: stmt)
+                        try check(sqlite3_bind_double(stmt, 3, record.created))
+                        try step(stmt)
+                    }
+                }
+                for snippet in snippets {
+                    try statement("DELETE FROM snippets WHERE id=? AND created=?") { stmt in
+                        try check(sqlite3_bind_int64(stmt, 1, snippet.id))
+                        try check(sqlite3_bind_double(stmt, 2, snippet.created))
+                        try step(stmt)
+                    }
+                }
+                try markDeletionCleanup()
+                try discardMissingPresentationHolds()
+            }
+            try finishDeletionCleanup()
+        }
+    }
+
     public func delete(id: Int64) throws {
         try queue.sync {
             try transaction {
