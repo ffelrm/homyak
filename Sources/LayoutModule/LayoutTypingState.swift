@@ -61,6 +61,7 @@ public struct LayoutTypingState {
     private let reportBackspace: (LayoutBackspaceDiagnostic) -> Void
     private var diagnosticBackspaces = 0
     private var distrusted = false
+    public private(set) var manualBlocked = false
     public var wordShapeContext: LayoutWordShapeContext {
         let known = mixedPrefix?.shape.startKnown ?? (!overflowed && !contextCompacted && !word.blocked && !mixedLayout && startKnown(at: contextHistory.count - word.strokes.count))
         return LayoutWordShapeContext(startKnown: known, backspaces: (mixedPrefix?.shape.backspaces ?? 0) + diagnosticBackspaces)
@@ -172,6 +173,7 @@ public struct LayoutTypingState {
                 if contextCompacted || (contextHistory.last.map({ !$0.boundary }) ?? false) { reportContextLimit(); word.blockPrefix(); blockedPrefix = true }
                 else if !mixedLayout { word.reset() }
             }
+            if distrusted { word.blockPrefix() }
             if let index = contextHistory.indices.last, !contextHistory[index].boundary { contextHistory[index].backspaces = diagnosticBackspaces }
             let context: LayoutBackspaceDiagnostic.Context = contextHistory.last.map { $0.letter ? .letter : ($0.boundary ? .boundary : .none) } ?? .none
             reportBackspace(LayoutBackspaceDiagnostic(deleted: deleted, wordBefore: wordBefore, wordAfter: word.strokes.count, context: context, blockPrefix: blockedPrefix, contextLimit: blockedPrefix))
@@ -182,6 +184,7 @@ public struct LayoutTypingState {
             if distrusted {
                 reset(reason: .pressAndHold)
                 lastKeyDown = stroke
+                manualBlocked = true
             }
             if earlyPrefix != nil { earlyClosed = true }
             if ![36, 76, 48].contains(stroke.code) {
@@ -200,6 +203,7 @@ public struct LayoutTypingState {
             reset(reason: Self.keyReason(stroke.code))
             return nil
         }
+        if !distrusted { manualBlocked = false }
         appendContext(stroke, language: language, letter: contextLetter ?? letter, printedText: printedText ?? literal)
         append(stroke, literal: literal)
         if contextCompacted { reportContextLimit(); word.blockPrefix() }
@@ -238,6 +242,7 @@ public struct LayoutTypingState {
     }
     public mutating func reset(reason: LayoutEmptyWordReason = .invalidated) {
         distrusted = false
+        manualBlocked = false
         diagnosticBackspaces = 0
         caseCycle = nil
         manualTailUndo = nil
@@ -271,6 +276,7 @@ public struct LayoutTypingState {
         reset(reason: .pressAndHold)
         word.blockPrefix()
         distrusted = true
+        manualBlocked = true
     }
     public mutating func resumeAtWordStart() {
         guard strokes.isEmpty, contextHistory.isEmpty, word.strokes.isEmpty, !word.blocked, !mixedLayout, !overflowed else { return }
@@ -494,7 +500,7 @@ public struct LayoutTypingState {
         return first == 0 || strokes[first - 1].code == 49 ? first : index
     }
     public func manualReplacement(current: LayoutLanguage, table: LayoutTable, vocabulary: LayoutVocabulary? = nil, known: ((String, LayoutLanguage) -> Bool)? = nil) -> LayoutReplacement? {
-        guard !distrusted else { return nil }
+        guard !manualBlocked else { return nil }
         if let typoUndo, (typoUndo.typoChangesLayout ? typoUndo.target.other : typoUndo.target) == current { return typoUndo.tagged(.typoUndo) }
         if let mixedUndo, mixedUndo.target == current { return mixedUndo.tagged(.mixedUndo) }
         if let manualTailUndo, manualTailUndo.target == current { return manualTailUndo.tagged(.manualTailUndo) }

@@ -610,7 +610,7 @@ public final class LayoutModule {
         lock.unlock()
         guard last, LayoutPressAndHold.visible() else { return }
         lock.lock(); defer { lock.unlock() }
-        guard !stopped, pressAndHold.isLast(key) else { return }
+        guard !stopped else { return }
         pressAndHoldAppeared()
     }
     @discardableResult private func pressAndHoldAppeared() -> Bool {
@@ -669,7 +669,7 @@ public final class LayoutModule {
         return ProcessInfo.processInfo.systemUptime + LayoutTypoFix.insertionInterval
     }
     private func decide(id: UUID) {
-        let popup = LayoutPressAndHold.visible()
+        let popup = LayoutPressAndHold.visible(within: LayoutPressAndHold.decisionLimit, on: pressAndHoldQueue)
         lock.lock()
         guard let job = correction, job.id == id, let decisionTable = table else { reportCorrection(.correctionFailedStale); lock.unlock(); return }
         guard !tapShutdown.isRequested, decisionDeadline.start(id: id, keepDeadline: job.early) else {
@@ -859,6 +859,7 @@ public final class LayoutModule {
         guard !tapShutdown.isRequested else { return }
         let bundleID = LayoutFrontmost.shared.bundleID
         guard let table else { learning.cancel(); LayoutDiagnostics.emitOutcome(.toggleFailedLayout, counts: LayoutReplayCounts(), bundleID: bundleID); return }
+        guard !state.manualBlocked else { learning.cancel(); LayoutDiagnostics.emit(.empty); return }
         guard let fallback = state.manualReplacement(current: language, table: table) else { learning.cancel(); LayoutDiagnostics.emit(.selection); beginSelection(changeCase: false); return }
         let typing = state
         let keepQuotes = keepQuotes
