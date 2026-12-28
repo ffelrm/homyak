@@ -4,6 +4,7 @@ import LayoutModule
 func layoutInsertionChecks(table: LayoutTable) throws {
     try layoutDeletionChecks(table: table)
     try layoutRetypedLetterChecks(table: table)
+    try layoutPressAndHoldChecks(table: table)
     layoutRepeatDiagnosticChecks()
     try releasedTypoSearchChecks(table: table)
     let samples = [("конкрето", "конкретно"), ("Длжно", "Должно"),

@@ -60,6 +60,7 @@ public struct LayoutTypingState {
     private let report: (LayoutEmptyWordReason) -> Void
     private let reportBackspace: (LayoutBackspaceDiagnostic) -> Void
     private var diagnosticBackspaces = 0
+    private var distrusted = false
     public var wordShapeContext: LayoutWordShapeContext {
         let known = mixedPrefix?.shape.startKnown ?? (!overflowed && !contextCompacted && !word.blocked && !mixedLayout && startKnown(at: contextHistory.count - word.strokes.count))
         return LayoutWordShapeContext(startKnown: known, backspaces: (mixedPrefix?.shape.backspaces ?? 0) + diagnosticBackspaces)
@@ -178,6 +179,10 @@ public struct LayoutTypingState {
         }
         if [49, 36, 76, 48].contains(stroke.code) || boundary {
             defer { diagnosticBackspaces = 0 }
+            if distrusted {
+                reset(reason: .pressAndHold)
+                lastKeyDown = stroke
+            }
             if earlyPrefix != nil { earlyClosed = true }
             if ![36, 76, 48].contains(stroke.code) {
                 appendContext(stroke, language: language, letter: contextLetter ?? letter, boundary: true, printedText: printedText ?? literal)
@@ -232,6 +237,7 @@ public struct LayoutTypingState {
         literals.append(literal)
     }
     public mutating func reset(reason: LayoutEmptyWordReason = .invalidated) {
+        distrusted = false
         diagnosticBackspaces = 0
         caseCycle = nil
         manualTailUndo = nil
@@ -260,6 +266,11 @@ public struct LayoutTypingState {
     }
     public var watchesMouse: Bool {
         hasCaseCycle || mixedLayout || !strokes.isEmpty || overflowed || !word.strokes.isEmpty || word.blocked || word.undo != nil || startKnownAtCursor
+    }
+    public mutating func distrustWord() {
+        reset(reason: .pressAndHold)
+        word.blockPrefix()
+        distrusted = true
     }
     public mutating func resumeAtWordStart() {
         guard strokes.isEmpty, contextHistory.isEmpty, word.strokes.isEmpty, !word.blocked, !mixedLayout, !overflowed else { return }
@@ -483,6 +494,7 @@ public struct LayoutTypingState {
         return first == 0 || strokes[first - 1].code == 49 ? first : index
     }
     public func manualReplacement(current: LayoutLanguage, table: LayoutTable, vocabulary: LayoutVocabulary? = nil, known: ((String, LayoutLanguage) -> Bool)? = nil) -> LayoutReplacement? {
+        guard !distrusted else { return nil }
         if let typoUndo, (typoUndo.typoChangesLayout ? typoUndo.target.other : typoUndo.target) == current { return typoUndo.tagged(.typoUndo) }
         if let mixedUndo, mixedUndo.target == current { return mixedUndo.tagged(.mixedUndo) }
         if let manualTailUndo, manualTailUndo.target == current { return manualTailUndo.tagged(.manualTailUndo) }

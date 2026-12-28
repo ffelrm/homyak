@@ -54,6 +54,7 @@ MainActor.assumeIsolated {
     let focusedSuites: [String: [(String, @MainActor () throws -> Void)]] = [
         "--layout-retyped-letter-checks": [
             ("retyped letter", { try layoutRetypedLetterChecks(table: LayoutTable()) }),
+            ("press and hold", { try layoutPressAndHoldChecks(table: LayoutTable()) }),
             ("key repeat", layoutRepeatDiagnosticChecks)
         ],
         "--layout-shape-checks": [("shape diagnostics", { try layoutShapeChecks(table: LayoutTable()) })],

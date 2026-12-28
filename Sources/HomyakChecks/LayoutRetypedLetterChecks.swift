@@ -28,6 +28,7 @@ private struct SwallowedLetterScreen {
         let stroke = try require(table.strokes(for: boundary, in: .russian)?.first)
         backspaces = state.wordShapeContext.backspaces
         let word = try require(state.keyDown(stroke.code, flags: stroke.flags, table: table, language: .russian))
+        guard !word.isEmpty else { text += boundary; return nil }
         var plan = state.correction(word: word, boundary: LayoutReplayStroke(stroke, text: boundary), now: 0)
         let table = self.table
         let typo = LayoutTypoFix.replacement(plan.word, current: .russian, table: table, enabled: plan.startKnown, prepareInsertion: { 1 }, backspaces: backspaces, deadline: 1, now: { 0 }) { text, _ in words.contains(text) }
@@ -126,6 +127,62 @@ func layoutRetypedLetterChecks(table: LayoutTable) throws {
         expectEqual(after.0, repeated ? nil : before.0)
         check(before.0 != nil)
     }
+}
+
+func layoutPressAndHoldChecks(table: LayoutTable) throws {
+    func swallowed(seen: Bool) throws -> SwallowedLetterScreen {
+        var screen = SwallowedLetterScreen(table: table)
+        try screen.type("разрабатывай даль")
+        try screen.type("б", swallowed: true)
+        if seen { screen.state.distrustWord() }
+        try screen.type("ше")
+        expectEqual(screen.text, "разрабатывай дальше")
+        return screen
+    }
+    var missed = try swallowed(seen: false)
+    _ = try missed.finish(with: " ", words: ["дальше"])
+    expectEqual(missed.text, "разрабатывайдальше ")
+
+    var seen = try swallowed(seen: true)
+    check(seen.state.manualReplacement(current: .russian, table: table) == nil)
+    check(seen.state.learningInput(current: .russian, table: table) == nil)
+    let rejection = try seen.finish(with: " ", words: ["дальше"])
+    expectEqual(seen.text, "разрабатывай дальше ")
+    expectEqual(rejection, nil)
+    check(seen.state.manualReplacement(current: .russian, table: table) == nil)
+    check(seen.state.startKnownAtCursor)
+    try seen.type("приветт")
+    let nextRejection = try seen.finish(with: " ", words: ["привет"])
+    expectEqual(seen.text, "разрабатывай дальше привет ")
+    expectEqual(nextRejection, nil)
+
+    var erased = SwallowedLetterScreen(table: table)
+    try erased.type("с ре")
+    try erased.type("б", swallowed: true)
+    erased.state.distrustWord()
+    try erased.type("ят")
+    erased.erase(2)
+    check(erased.state.manualReplacement(current: .russian, table: table) == nil)
+    try erased.type("бятами")
+    _ = try erased.finish(with: " ", words: ["ребятами"])
+    expectEqual(erased.text, "с ребятами ")
+
+    let popup: [String: Any] = [kCGWindowOwnerName as String: "com.apple.PressAndHold", kCGWindowLayer as String: 20]
+    let editor: [String: Any] = [kCGWindowOwnerName as String: "TextEdit", kCGWindowLayer as String: 0]
+    check(LayoutPressAndHold.visible([editor, popup]))
+    check(LayoutPressAndHold.visible([[kCGWindowOwnerName as String: "PAH_Extension"]]))
+    check(!LayoutPressAndHold.visible([editor, [:]]))
+    check(!LayoutPressAndHold.visible([]))
+
+    var watch = LayoutPressAndHold()
+    let first = watch.keyDown()
+    check(watch.isLast(first))
+    let second = watch.keyDown()
+    check(!watch.isLast(first))
+    check(watch.isLast(second))
+    watch.reported()
+    check(!watch.isLast(second))
+    check(zip(LayoutPressAndHold.delays, LayoutPressAndHold.delays.dropFirst()).allSatisfy { $0 < $1 })
 }
 
 func layoutRepeatDiagnosticChecks() {

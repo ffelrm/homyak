@@ -92,6 +92,8 @@ public final class LayoutModule {
     private var busy: Bool { pending || selectionPending || correction != nil }
     private var diagnostics = LayoutDiagnostics()
     private var repeats = LayoutRepeatDiagnostic()
+    private var pressAndHold = LayoutPressAndHold()
+    private let pressAndHoldQueue = DispatchQueue(label: "local.pult.press-and-hold", qos: .userInitiated)
     private var watchdog = LayoutBusyWatchdog()
     private var decisionDeadline = LayoutDecisionDeadline()
     private let tapShutdown = LayoutTapShutdown()
@@ -389,6 +391,7 @@ public final class LayoutModule {
         }
         noteResumeInput(type, event)
         noteRepeat(type, event)
+        if type == .keyDown { pressAndHold.keyDown() }
         if spaceHold.receive(type, event, pid: LayoutFrontmost.shared.activation.retainedRecipient(for: event).pid) { return nil }
         return receiveAfterSpace(type, event)
     }
@@ -541,6 +544,7 @@ public final class LayoutModule {
         let earlyWord = state.earlyPrefix != nil
         let shapeContext = state.wordShapeContext
         let word = state.keyDown(event, table: table, language: language, literal: literal, keepQuotes: keepQuotes)
+        if word == nil, code != 51, table.isLetter(stroke), !state.word.blocked { watchPressAndHold() }
         diagnostics.keyDown(code, flags: flags, boundary: table.isBoundary(stroke), previousCount: previousCount, previouslyBlocked: previouslyBlocked, word: state.word, overflowed: !overflowed && state.overflowed)
         if let word = command ?? word, correction == nil {
             if earlyWord { return true }
@@ -594,6 +598,31 @@ public final class LayoutModule {
         }
         return true
     }
+    private func watchPressAndHold() {
+        let key = pressAndHold.key
+        for delay in LayoutPressAndHold.delays {
+            pressAndHoldQueue.asyncAfter(deadline: .now() + delay) { [weak self] in self?.checkPressAndHold(key) }
+        }
+    }
+    private func checkPressAndHold(_ key: Int) {
+        lock.lock()
+        let last = !stopped && pressAndHold.isLast(key)
+        lock.unlock()
+        guard last, LayoutPressAndHold.visible() else { return }
+        lock.lock(); defer { lock.unlock() }
+        guard !stopped, pressAndHold.isLast(key) else { return }
+        pressAndHoldAppeared()
+    }
+    @discardableResult private func pressAndHoldAppeared() -> Bool {
+        guard !selectionPending, !manualApplying, correction?.applying != true else { return false }
+        pressAndHold.reported()
+        let wordClosed = correction.map { !$0.early } ?? false
+        if pending || correction != nil { cancelPending(reason: .correctionInput, resetReason: .pressAndHold) }
+        else { learning.cancel(); state.reset(reason: .pressAndHold) }
+        diagnostics.reset(.pressAndHold)
+        if !wordClosed { state.distrustWord() }
+        return true
+    }
     private func boundarySkipped(_ event: LayoutLogEvent) {
         LayoutDiagnostics.emit(event)
     }
@@ -640,10 +669,15 @@ public final class LayoutModule {
         return ProcessInfo.processInfo.systemUptime + LayoutTypoFix.insertionInterval
     }
     private func decide(id: UUID) {
+        let popup = LayoutPressAndHold.visible()
         lock.lock()
         guard let job = correction, job.id == id, let decisionTable = table else { reportCorrection(.correctionFailedStale); lock.unlock(); return }
         guard !tapShutdown.isRequested, decisionDeadline.start(id: id, keepDeadline: job.early) else {
             tapShutdown.wake()
+            lock.unlock()
+            return
+        }
+        if popup, pressAndHoldAppeared() {
             lock.unlock()
             return
         }

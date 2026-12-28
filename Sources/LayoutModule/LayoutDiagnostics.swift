@@ -225,6 +225,7 @@ public enum LayoutEmptyWordReason: String, CaseIterable {
     case caseHotkey = "case hotkey"
     case noTable = "no table"
     case otherEvent = "other event"
+    case pressAndHold = "press and hold popup"
     case replayRejected = "replay rejected"
     case historyMismatch = "history mismatch"
     case contextMismatch = "context mismatch"
