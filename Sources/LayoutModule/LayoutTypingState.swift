@@ -61,6 +61,7 @@ public struct LayoutTypingState {
     private let reportBackspace: (LayoutBackspaceDiagnostic) -> Void
     private var diagnosticBackspaces = 0
     private var distrusted = false
+    private var distrustedBefore = false
     public private(set) var manualBlocked = false
     public var wordShapeContext: LayoutWordShapeContext {
         let known = mixedPrefix?.shape.startKnown ?? (!overflowed && !contextCompacted && !word.blocked && !mixedLayout && startKnown(at: contextHistory.count - word.strokes.count))
@@ -173,6 +174,7 @@ public struct LayoutTypingState {
                 if contextCompacted || (contextHistory.last.map({ !$0.boundary }) ?? false) { reportContextLimit(); word.blockPrefix(); blockedPrefix = true }
                 else if !mixedLayout { word.reset() }
             }
+            if distrustedBefore, contextHistory.isEmpty { distrusted = true; manualBlocked = true }
             if distrusted { word.blockPrefix() }
             if let index = contextHistory.indices.last, !contextHistory[index].boundary { contextHistory[index].backspaces = diagnosticBackspaces }
             let context: LayoutBackspaceDiagnostic.Context = contextHistory.last.map { $0.letter ? .letter : ($0.boundary ? .boundary : .none) } ?? .none
@@ -184,7 +186,6 @@ public struct LayoutTypingState {
             if distrusted {
                 reset(reason: .pressAndHold)
                 lastKeyDown = stroke
-                manualBlocked = true
             }
             if earlyPrefix != nil { earlyClosed = true }
             if ![36, 76, 48].contains(stroke.code) {
@@ -242,7 +243,10 @@ public struct LayoutTypingState {
     }
     public mutating func reset(reason: LayoutEmptyWordReason = .invalidated) {
         distrusted = false
-        manualBlocked = false
+        if ![.pressAndHold, .enter, .tab, .replayBoundary, .correction, .substitution].contains(reason) {
+            distrustedBefore = false
+            manualBlocked = false
+        }
         diagnosticBackspaces = 0
         caseCycle = nil
         manualTailUndo = nil
@@ -270,12 +274,16 @@ public struct LayoutTypingState {
             && (contextHistory.last.map(\.boundary) ?? runStartKnown)
     }
     public var watchesMouse: Bool {
-        hasCaseCycle || mixedLayout || !strokes.isEmpty || overflowed || !word.strokes.isEmpty || word.blocked || word.undo != nil || startKnownAtCursor
+        hasCaseCycle || manualBlocked || mixedLayout || !strokes.isEmpty || overflowed || !word.strokes.isEmpty || word.blocked || word.undo != nil || startKnownAtCursor
     }
     public mutating func distrustWord() {
         reset(reason: .pressAndHold)
         word.blockPrefix()
         distrusted = true
+        distrustClosedWord()
+    }
+    public mutating func distrustClosedWord() {
+        distrustedBefore = true
         manualBlocked = true
     }
     public mutating func resumeAtWordStart() {

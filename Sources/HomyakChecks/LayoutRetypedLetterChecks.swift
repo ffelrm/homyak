@@ -184,6 +184,49 @@ func layoutPressAndHoldChecks(table: LayoutTable) throws {
     early.state.reset()
     check(!early.state.manualBlocked)
 
+    for (code, text) in [(36, "\n"), (48, "\t"), (49, " ")] as [(UInt16, String)] {
+        var closed = SwallowedLetterScreen(table: table)
+        try closed.type("даль")
+        closed.state.distrustWord()
+        try closed.type("ше")
+        closed.state.keyDown(code, flags: [], table: table, language: .russian, literal: text)
+        check(closed.state.manualBlocked)
+        check(closed.state.startKnownAtCursor)
+        var returned = closed
+        returned.state.keyDown(51, flags: [], table: table, language: .russian)
+        try returned.type("ырус")
+        check(returned.state.earlyWord.isEmpty && returned.state.manualBlocked)
+        check(returned.state.manualReplacement(current: .russian, table: table) == nil)
+        returned.state.keyDown(49, flags: [], table: table, language: .russian)
+        try returned.type("ырус")
+        expectEqual(returned.state.earlyWord.count, 4)
+        check(!returned.state.manualBlocked)
+        var moved = closed
+        moved.state.keyDown(123, flags: [], table: table, language: .russian)
+        check(!moved.state.manualBlocked)
+        var further = closed
+        try further.type("да")
+        further.state.keyDown(49, flags: [], table: table, language: .russian)
+        check(!further.state.manualBlocked)
+        for _ in 0..<4 { further.state.keyDown(51, flags: [], table: table, language: .russian) }
+        try further.type("ырус")
+        check(further.state.earlyWord.isEmpty && further.state.manualBlocked)
+    }
+
+    var cancelled = LayoutTypingState(report: { _ in }, reportBackspace: { _ in })
+    cancelled.distrustClosedWord()
+    check(cancelled.manualBlocked)
+    check(cancelled.watchesMouse)
+    _ = cancelled.untrackedKeyDown(49, flags: [], boundary: true)
+    check(cancelled.manualBlocked && cancelled.startKnownAtCursor)
+    var resumed = cancelled
+    for stroke in try require(table.strokes(for: "ырус", in: .russian)) { resumed.keyDown(stroke.code, flags: stroke.flags, table: table, language: .russian) }
+    check(!resumed.manualBlocked)
+    expectEqual(resumed.earlyWord.count, 4)
+    cancelled.keyDown(51, flags: [], table: table, language: .russian)
+    for stroke in try require(table.strokes(for: "ырус", in: .russian)) { cancelled.keyDown(stroke.code, flags: stroke.flags, table: table, language: .russian) }
+    check(cancelled.earlyWord.isEmpty && cancelled.manualBlocked)
+
     let popup: [String: Any] = [kCGWindowOwnerName as String: "com.apple.PressAndHold", kCGWindowLayer as String: 20]
     let editor: [String: Any] = [kCGWindowOwnerName as String: "TextEdit", kCGWindowLayer as String: 0]
     check(LayoutPressAndHold.visible([editor, popup]))

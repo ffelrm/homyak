@@ -620,7 +620,7 @@ public final class LayoutModule {
         if pending || correction != nil { cancelPending(reason: .correctionInput, resetReason: .pressAndHold) }
         else { learning.cancel(); state.reset(reason: .pressAndHold) }
         diagnostics.reset(.pressAndHold)
-        if !wordClosed { state.distrustWord() }
+        if wordClosed { state.distrustClosedWord() } else { state.distrustWord() }
         return true
     }
     private func boundarySkipped(_ event: LayoutLogEvent) {
