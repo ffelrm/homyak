@@ -12,6 +12,11 @@ public struct LayoutPressAndHold {
     }
     public var key: Int { last }
     public func isLast(_ key: Int) -> Bool { key == last }
+    public static func apply(wordClosed: Bool, update: ((inout LayoutTypingState) -> Void) -> Void, cancel: () -> Void) {
+        if wordClosed { update { $0.distrustClosedWord() } }
+        cancel()
+        if !wordClosed { update { $0.distrustWord() } }
+    }
     public mutating func reported() { last &+= 1 }
     public static func visible(_ windows: [[String: Any]] = onScreen()) -> Bool {
         windows.contains { window in

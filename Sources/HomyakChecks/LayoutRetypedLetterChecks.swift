@@ -250,7 +250,7 @@ func layoutPressAndHoldChecks(table: LayoutTable) throws {
     check(replayedTail.earlyWord.isEmpty && replayedTail.manualBlocked)
     var middle = LayoutTypingState(report: { _ in }, reportBackspace: { _ in })
     middle.distrustWord()
-    for reason in [LayoutEmptyWordReason.activationRetained, .layoutSwitch, .replayOther, .retainedCopy] {
+    for reason in [LayoutEmptyWordReason.activationRetained, .layoutSwitch, .replayOther, .retainedCopy, .refresh, .unsupported, .otherEvent] {
         middle.reset(reason: reason)
         let tail = try continues(middle)
         check(tail.earlyWord.isEmpty && tail.manualBlocked, "\(reason.rawValue)")
@@ -260,6 +260,37 @@ func layoutPressAndHoldChecks(table: LayoutTable) throws {
         left.reset(reason: reason)
         check(!left.manualBlocked && !left.word.blocked, "\(reason.rawValue)")
         expectEqual(try continues(left).earlyWord.count, 4)
+    }
+
+    for early in [false, true] {
+        var cancelling = LayoutTypingState(report: { _ in }, reportBackspace: { _ in })
+        LayoutPressAndHold.apply(wordClosed: !early, update: { $0(&cancelling) }, cancel: {
+            cancelling.reset(reason: .pressAndHold)
+            _ = cancelling.untrackedKeyDown(49, flags: [], boundary: true)
+            _ = cancelling.untrackedKeyDown(51, flags: [])
+        })
+        check(cancelling.manualBlocked && cancelling.word.blocked)
+        let tail = try continues(cancelling)
+        check(tail.earlyWord.isEmpty && tail.manualBlocked)
+    }
+    var delivered = LayoutTypingState(report: { _ in }, reportBackspace: { _ in })
+    LayoutPressAndHold.apply(wordClosed: true, update: { $0(&delivered) }, cancel: {
+        delivered.reset(reason: .pressAndHold)
+        _ = delivered.untrackedKeyDown(49, flags: [], boundary: true)
+    })
+    check(delivered.manualBlocked && delivered.startKnownAtCursor && !delivered.word.blocked)
+    expectEqual(try continues(delivered).earlyWord.count, 4)
+    for closed in [false, true] {
+        var function = LayoutTypingState(report: { _ in }, reportBackspace: { _ in })
+        if closed { function.distrustClosedWord() } else { function.distrustWord() }
+        function.modifiersChanged(.maskSecondaryFn)
+        function.modifiersChanged([])
+        check(function.manualBlocked)
+        expectEqual(function.word.blocked, !closed)
+        function.keyDown(51, flags: [], table: table, language: .russian)
+        check(try continues(function).earlyWord.isEmpty)
+        function.keyDown(123, flags: .maskSecondaryFn, table: table, language: .russian)
+        check(!function.manualBlocked)
     }
 
     let popup: [String: Any] = [kCGWindowOwnerName as String: "com.apple.PressAndHold", kCGWindowLayer as String: 20]

@@ -617,10 +617,11 @@ public final class LayoutModule {
         guard !selectionPending, !manualApplying, correction?.applying != true else { return false }
         pressAndHold.reported()
         let wordClosed = correction.map { !$0.early } ?? false
-        if pending || correction != nil { cancelPending(reason: .correctionInput, resetReason: .pressAndHold) }
-        else { learning.cancel(); state.reset(reason: .pressAndHold) }
+        LayoutPressAndHold.apply(wordClosed: wordClosed, update: { $0(&state) }, cancel: {
+            if pending || correction != nil { cancelPending(reason: .correctionInput, resetReason: .pressAndHold) }
+            else { learning.cancel(); state.reset(reason: .pressAndHold) }
+        })
         diagnostics.reset(.pressAndHold)
-        if wordClosed { state.distrustClosedWord() } else { state.distrustWord() }
         return true
     }
     private func boundarySkipped(_ event: LayoutLogEvent) {

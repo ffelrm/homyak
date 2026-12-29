@@ -77,7 +77,13 @@ public struct LayoutTypingState {
         report(reason)
     }
     public mutating func modifiersChanged(_ flags: CGEventFlags) {
-        if flags.contains(.maskSecondaryFn) { reset(reason: .function) }
+        guard flags.contains(.maskSecondaryFn) else { return }
+        let previous = (word: distrusted, before: distrustedBefore, manual: manualBlocked)
+        reset(reason: .function)
+        distrusted = previous.word
+        distrustedBefore = previous.before
+        manualBlocked = previous.manual
+        if distrusted { word.blockPrefix() }
     }
     private mutating func reportContextLimit() {
         guard !contextLimitReported else { return }
@@ -242,7 +248,7 @@ public struct LayoutTypingState {
     }
     public mutating func reset(reason: LayoutEmptyWordReason = .invalidated) {
         let cursorLeft = [.click, .arrow, .command, .control, .option, .function, .appSwitch, .selection, .caseHotkey, .secure,
-                          .recording, .stopped, .refresh, .noTable, .otherEvent, .unsupported, .invalidated, .initial].contains(reason)
+                          .recording, .stopped, .noTable, .invalidated].contains(reason)
         let wordEnded = [.pressAndHold, .enter, .tab, .replayBoundary, .correction, .substitution].contains(reason)
         distrusted = distrusted && !cursorLeft && !wordEnded
         if cursorLeft {
