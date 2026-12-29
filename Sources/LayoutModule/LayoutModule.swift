@@ -610,7 +610,7 @@ public final class LayoutModule {
         lock.unlock()
         guard last, LayoutPressAndHold.visible() else { return }
         lock.lock(); defer { lock.unlock() }
-        guard !stopped else { return }
+        guard !stopped, !pending, correction == nil else { return }
         pressAndHoldAppeared()
     }
     @discardableResult private func pressAndHoldAppeared() -> Bool {

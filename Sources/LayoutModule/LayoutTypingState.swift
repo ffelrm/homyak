@@ -174,8 +174,7 @@ public struct LayoutTypingState {
                 if contextCompacted || (contextHistory.last.map({ !$0.boundary }) ?? false) { reportContextLimit(); word.blockPrefix(); blockedPrefix = true }
                 else if !mixedLayout { word.reset() }
             }
-            if distrustedBefore, contextHistory.isEmpty { distrusted = true; manualBlocked = true }
-            if distrusted { word.blockPrefix() }
+            distrustReturnedWord()
             if let index = contextHistory.indices.last, !contextHistory[index].boundary { contextHistory[index].backspaces = diagnosticBackspaces }
             let context: LayoutBackspaceDiagnostic.Context = contextHistory.last.map { $0.letter ? .letter : ($0.boundary ? .boundary : .none) } ?? .none
             reportBackspace(LayoutBackspaceDiagnostic(deleted: deleted, wordBefore: wordBefore, wordAfter: word.strokes.count, context: context, blockPrefix: blockedPrefix, contextLimit: blockedPrefix))
@@ -242,8 +241,11 @@ public struct LayoutTypingState {
         literals.append(literal)
     }
     public mutating func reset(reason: LayoutEmptyWordReason = .invalidated) {
-        distrusted = false
-        if ![.pressAndHold, .enter, .tab, .replayBoundary, .correction, .substitution].contains(reason) {
+        let cursorLeft = [.click, .arrow, .command, .control, .option, .function, .appSwitch, .selection, .caseHotkey, .secure,
+                          .recording, .stopped, .refresh, .noTable, .otherEvent, .unsupported, .invalidated, .initial].contains(reason)
+        let wordEnded = [.pressAndHold, .enter, .tab, .replayBoundary, .correction, .substitution].contains(reason)
+        distrusted = distrusted && !cursorLeft && !wordEnded
+        if cursorLeft {
             distrustedBefore = false
             manualBlocked = false
         }
@@ -258,6 +260,7 @@ public struct LayoutTypingState {
         if !strokes.isEmpty || !contextHistory.isEmpty || word.blocked || mixedLayout { changed(reason) }
         wordDiagnosticReported = false
         word.reset()
+        if distrusted { word.blockPrefix() }
         strokes.removeAll()
         literals.removeAll()
         contextCompacted = false
@@ -281,6 +284,10 @@ public struct LayoutTypingState {
         word.blockPrefix()
         distrusted = true
         distrustClosedWord()
+    }
+    private mutating func distrustReturnedWord() {
+        if distrustedBefore, contextHistory.isEmpty { distrusted = true; manualBlocked = true }
+        if distrusted { word.blockPrefix() }
     }
     public mutating func distrustClosedWord() {
         distrustedBefore = true
@@ -318,7 +325,7 @@ public struct LayoutTypingState {
             reset(reason: !flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskSecondaryFn]).isEmpty ? Self.modifierReason(flags) : Self.keyReason(code))
             return false
         }
-        if code == 51 { return false }
+        if code == 51 { distrustReturnedWord(); return false }
         if boundary || [49, 36, 76, 48].contains(code) {
             let skipped = mixedLayout
             reset(reason: .replayBoundary)

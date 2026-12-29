@@ -227,6 +227,41 @@ func layoutPressAndHoldChecks(table: LayoutTable) throws {
     for stroke in try require(table.strokes(for: "ырус", in: .russian)) { cancelled.keyDown(stroke.code, flags: stroke.flags, table: table, language: .russian) }
     check(cancelled.earlyWord.isEmpty && cancelled.manualBlocked)
 
+    func continues(_ state: LayoutTypingState) throws -> LayoutTypingState {
+        var state = state
+        for stroke in try require(table.strokes(for: "ырус", in: .russian)) { state.keyDown(stroke.code, flags: stroke.flags, table: table, language: .russian) }
+        return state
+    }
+    let recipient = LayoutActivation(pid: 1, epoch: 0)
+    var queued = LayoutTypingState(report: { _ in }, reportBackspace: { _ in })
+    var retained = LayoutRetainedQueue<Int>(report: { _ in })
+    check(retained.begin([49], recipient: recipient) != nil)
+    queued.distrustClosedWord()
+    check(retained.append(0, recipient: recipient, state: &queued))
+    check(queued.manualBlocked)
+    _ = queued.untrackedKeyDown(49, flags: [], boundary: true)
+    check(queued.manualBlocked)
+    var queuedBack = queued
+    queuedBack.keyDown(51, flags: [], table: table, language: .russian)
+    check(try continues(queuedBack).earlyWord.isEmpty)
+    var replayedBack = queued
+    _ = replayedBack.untrackedKeyDown(51, flags: [])
+    let replayedTail = try continues(replayedBack)
+    check(replayedTail.earlyWord.isEmpty && replayedTail.manualBlocked)
+    var middle = LayoutTypingState(report: { _ in }, reportBackspace: { _ in })
+    middle.distrustWord()
+    for reason in [LayoutEmptyWordReason.activationRetained, .layoutSwitch, .replayOther, .retainedCopy] {
+        middle.reset(reason: reason)
+        let tail = try continues(middle)
+        check(tail.earlyWord.isEmpty && tail.manualBlocked, "\(reason.rawValue)")
+    }
+    for reason in [LayoutEmptyWordReason.click, .arrow, .command, .control, .option, .function, .appSwitch, .selection, .secure, .invalidated] {
+        var left = middle
+        left.reset(reason: reason)
+        check(!left.manualBlocked && !left.word.blocked, "\(reason.rawValue)")
+        expectEqual(try continues(left).earlyWord.count, 4)
+    }
+
     let popup: [String: Any] = [kCGWindowOwnerName as String: "com.apple.PressAndHold", kCGWindowLayer as String: 20]
     let editor: [String: Any] = [kCGWindowOwnerName as String: "TextEdit", kCGWindowLayer as String: 0]
     check(LayoutPressAndHold.visible([editor, popup]))
