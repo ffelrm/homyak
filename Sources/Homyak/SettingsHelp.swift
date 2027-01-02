@@ -3,7 +3,7 @@ import AppKit
 public enum SettingsHelpTopic: String, CaseIterable, Sendable {
     case modules, brath, recordingPause, localStorage, automaticUpdates
     case screenPermission, inputPermission, accessibilityPermission
-    case clipboardShortcut, retention, itemCount, itemSize, historySize, clipboardExclusions, snippets, snippetShortcut
+    case clipboardShortcut, singleClickPaste, retention, itemCount, itemSize, historySize, clipboardExclusions, snippets, snippetShortcut
     case screenshotShortcut, videoShortcut, dimming
     case autoSwitch, keepQuotes, typoFix, optionKey, caseShortcut, layoutExclusions, wordRules, ruleSources
 
@@ -18,8 +18,9 @@ public enum SettingsHelpTopic: String, CaseIterable, Sendable {
         case .automaticUpdates: return ("Автоматические обновления", "Разрешает проверять и устанавливать обновления. Если выключить, кнопка проверки обновлений тоже станет недоступна.")
         case .screenPermission: return ("Запись экрана", "Нужно для снимков и записи видео. Разрешение выдаётся Хомяку в настройках macOS.")
         case .inputPermission: return ("Мониторинг ввода", "Нужно, чтобы определять набранные клавиши и исправлять раскладку.")
-        case .accessibilityPermission: return ("Универсальный доступ", "Нужно для вставки из истории и замены текста при исправлении раскладки.")
+        case .accessibilityPermission: return ("Универсальный доступ", "Нужно для вставки из истории и замены текста. В macOS 27 откройте «Конфиденциальность и безопасность» → «Управление устройством и доступ к данным». Если Хомяка нет в списке, добавьте его кнопкой «+».")
         case .clipboardShortcut: return ("Открыть историю буфера", "Открывает историю поверх текущей программы. Нажмите на сочетание и введите новое.")
+        case .singleClickPaste: return ("Вставлять одним кликом", "Один клик вставит запись в исходное поле. Если поле нельзя проверить, клик только скопирует запись. Для вставки в приложение нажмите ↩. Для выбора нескольких строк удерживайте ⌘ или ⇧.")
         case .retention: return ("Срок хранения", "Удалять незакреплённые записи, которыми не пользовались указанное число дней. Закреплённые записи сохраняются.")
         case .itemCount: return ("Количество записей", "При превышении лимита удаляются давно не использованные незакреплённые записи. Закреплённые сохраняются.")
         case .itemSize: return ("Размер одной записи", "В историю попадают только копирования не больше этого размера. Более крупные пропускаются целиком. МиБ — примерно мегабайт.")

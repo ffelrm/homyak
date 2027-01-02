@@ -463,6 +463,11 @@ private final class PreviewRequests: @unchecked Sendable {
     }
     private var textPreviewContent: TextPreviewContent?
     private var textPreviewQuery = ""
+    private let destinationPrefix = HistoryLabel(labelWithString: "Вставится в:")
+    private let pasteWarning = HistoryLabel(labelWithString: "")
+    private let permissionButton = NSButton(title: "Открыть настройки", target: nil, action: nil)
+    private var pasteFocus: PasteFocus = .unavailable
+    private var pendingCopy: DispatchWorkItem?
     private let destinationName = HistoryLabel(labelWithString: "Приложение неизвестно")
     private let destinationIcon = NSImageView()
     private let insertButton = AccentButton(title: "Вставить ↩", target: nil, action: nil)
@@ -565,7 +570,6 @@ private final class PreviewRequests: @unchecked Sendable {
         table.dataSource = self
         table.delegate = self
         table.target = self
-        table.doubleAction = #selector(clicked)
         table.contextMenu = { [weak self] row in self?.menu(row: row) }
         table.updateHover = { [weak self] in self?.updateRowHover() }
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
@@ -610,8 +614,17 @@ private final class PreviewRequests: @unchecked Sendable {
         previewHeading.font = .systemFont(ofSize: 13, weight: .semibold)
         previewHeading.textColor = .labelColor
         previewHeading.isHidden = true
-        let destinationPrefix = HistoryLabel(labelWithString: "Вставится в:")
-        let destination = NSStackView(views: [destinationPrefix, destinationIcon, destinationName])
+        permissionButton.target = self
+        permissionButton.action = #selector(openPastePermission)
+        permissionButton.controlSize = .small
+        permissionButton.toolTip = "Конфиденциальность и безопасность → Управление устройством и доступ к данным (до macOS 27 — Универсальный доступ). Добавьте Хомяка кнопкой «+»."
+        permissionButton.isHidden = true
+        pasteWarning.font = .systemFont(ofSize: 12)
+        pasteWarning.textColor = .secondaryLabelColor
+        pasteWarning.isHidden = true
+        pasteWarning.lineBreakMode = .byTruncatingTail
+        compressible(pasteWarning)
+        let destination = NSStackView(views: [destinationPrefix, destinationIcon, destinationName, pasteWarning, permissionButton])
         destination.spacing = 4
         for label in [destinationPrefix, destinationName] { label.font = .systemFont(ofSize: 11) }
         destinationPrefix.textColor = historySecondaryTextColor
@@ -771,6 +784,26 @@ private final class PreviewRequests: @unchecked Sendable {
         destinationIcon.image = icon ?? app?.icon
     }
 
+    func setPasteFocus(_ focus: PasteFocus) {
+        pasteFocus = focus
+        let missing = focus == .permissionRequired
+        let copyClick = !focus.canPasteOnClick && settings.pasteOnSingleClick
+        destinationPrefix.isHidden = missing || copyClick
+        destinationIcon.isHidden = missing || copyClick
+        destinationName.isHidden = missing || copyClick
+        permissionButton.isHidden = !missing
+        pasteWarning.isHidden = !missing && !copyClick
+        pasteWarning.stringValue = missing ? "Для вставки нужно разрешение macOS" : "Поле неизвестно. Клик скопирует, ↩ вставит"
+        pasteWarning.toolTip = missing ? permissionButton.toolTip : pasteWarning.stringValue
+    }
+
+    @objc private func openPastePermission() {
+        orderOut(nil)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     func fit(visibleFrame: CGRect) {
         guard !fitting else { return }
         fitting = true
@@ -790,6 +823,9 @@ private final class PreviewRequests: @unchecked Sendable {
     }
 
     func resetForOpening() {
+        pendingCopy?.cancel()
+        table.action = settings.pasteOnSingleClick ? #selector(singleClicked) : nil
+        table.doubleAction = #selector(clicked)
         screenshotDepth = 0
         textPreviewContent = nil
         model.beginPresentation()
@@ -863,7 +899,15 @@ private final class PreviewRequests: @unchecked Sendable {
         return false
     }
 
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .keyDown {
+            pendingCopy?.cancel()
+        }
+        super.sendEvent(event)
+    }
+
     override func orderOut(_ sender: Any?) {
+        pendingCopy?.cancel()
         screenshotDepth = 0
         if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
         secretTimer?.invalidate()
@@ -993,6 +1037,7 @@ private final class PreviewRequests: @unchecked Sendable {
         }
     }
     private func insert(index: Int? = nil, textOnly: Bool = false) {
+        pendingCopy?.cancel()
         if let index { table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false) }
         guard rows.indices.contains(table.selectedRow) else { return }
         let selection = selectedValues
@@ -1003,11 +1048,34 @@ private final class PreviewRequests: @unchecked Sendable {
     }
     @objc private func insertSelected() { insert() }
     @objc private func insertTextOnly() { insert(textOnly: true) }
+    @objc private func singleClicked() {
+        guard let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown,
+              event.clickCount == 1 else { return }
+        activateRow(table.clickedRow, flags: event.modifierFlags, single: true)
+    }
+
     @objc private func clicked() {
-        guard table.clickedRow >= 0 else { return }
-        let flags = NSApp.currentEvent?.modifierFlags ?? []
-        guard !flags.contains(.command), !flags.contains(.shift), table.selectedRowIndexes.count <= 1 else { return }
-        insert(index: table.clickedRow)
+        activateRow(table.clickedRow, flags: NSApp.currentEvent?.modifierFlags ?? [], single: false)
+    }
+
+    func activateRow(_ row: Int, flags: NSEvent.ModifierFlags, single: Bool) {
+        pendingCopy?.cancel()
+        guard rows.indices.contains(row), rows[row].selectable, table.selectedRow == row,
+              table.selectedRowIndexes.count == 1, flags.isDisjoint(with: [.command, .shift, .control, .option]) else { return }
+        guard single, !pasteFocus.canPasteOnClick else { insert(index: row); return }
+        if pasteFocus == .permissionRequired { copySelection(selectedValues); return }
+
+        // Give a double click the chance to request explicit paste before copying.
+        let key = rows[row].key
+        let count = NSPasteboard.general.changeCount
+        let copy = DispatchWorkItem { [weak self] in
+            guard let self, self.isKeyWindow || self.rendersOffscreen,
+                  self.table.selectedRowIndexes.count == 1, self.table.selectedRow == row,
+                  self.rows.indices.contains(row), self.rows[row].key == key, NSPasteboard.general.changeCount == count else { return }
+            self.copySelection(self.selectedValues)
+        }
+        pendingCopy = copy
+        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: copy)
     }
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { rows[row].selectable }
@@ -1113,8 +1181,10 @@ private final class PreviewRequests: @unchecked Sendable {
             item.isEnabled = enabled
             menu.addItem(item)
         }
-        add("Вставить", key: "\r", tag: 3, enabled: selectedValues.count == 1 || canJoinSelection)
-        add("Вставить без форматирования", key: "\r", modifiers: [.shift], tag: 6, enabled: !selectedRecords.contains { $0.kind == .image } && (selectedValues.count == 1 || canJoinSelection))
+        if pasteFocus != .permissionRequired {
+            add("Вставить", key: "\r", tag: 3, enabled: selectedValues.count == 1 || canJoinSelection)
+        }
+        add(pasteFocus == .permissionRequired ? "Копировать без форматирования" : "Вставить без форматирования", key: "\r", modifiers: [.shift], tag: 6, enabled: !selectedRecords.contains { $0.kind == .image } && (selectedValues.count == 1 || canJoinSelection))
         add("Копировать", tag: 7, enabled: selectedValues.count == 1 || canJoinSelection)
         if table.selectedRowIndexes.count == 1, let record = selectedRecord, record.expires == nil {
             add(model.isPinned(record) ? "Открепить" : "Закрепить", key: "p", modifiers: [.command], tag: 5)
@@ -1283,7 +1353,8 @@ private final class PreviewRequests: @unchecked Sendable {
         let canInsert = !selection.isEmpty && (selection.count == 1 || canJoinSelection)
         insertButton.isEnabled = canInsert
         textOnlyButton.isEnabled = canInsert && !selection.contains(where: { if case .clip(let record) = $0 { return record.kind == .image }; return false })
-        insertButton.title = selection.count > 1 ? "Вставить \(selection.count) ↩" : "Вставить ↩"
+        let verb = pasteFocus == .permissionRequired ? "Копировать" : "Вставить"
+        insertButton.title = selection.count > 1 ? "\(verb) \(selection.count) ↩" : "\(verb) ↩"
         guard rows.indices.contains(table.selectedRow) else {
             textPreviewContent = nil
             preview.subviews.forEach { $0.removeFromSuperview() }

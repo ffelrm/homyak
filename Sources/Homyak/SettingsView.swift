@@ -681,17 +681,22 @@ public struct SettingsLoginState {
         self.settings = settings
         super.init(height: 610)
         let recorder = settingsRecorder(settings.clipboardHotkey) { settings.clipboardHotkey = $0; return settings.clipboardHotkey }
+        let singleClick = NSButton(checkboxWithTitle: "Вставлять одним кликом", target: self, action: #selector(toggleSingleClick(_:)))
+        singleClick.identifier = NSUserInterfaceItemIdentifier("pasteOnSingleClick")
+        singleClick.state = settings.pasteOnSingleClick ? .on : .off
         group("История буфера", rows: [
             ("Сочетание", recorder),
+            ("Выбор записи", singleClick),
             ("Срок хранения", numberControl(tag: 0, value: settings.retentionDays, min: 1, max: 365, increment: 1, unit: "дней")),
             ("Количество записей", numberControl(tag: 1, value: settings.maxItems, min: 100, max: 10000, increment: 100, unit: "записей")),
             ("Размер записи", numberControl(tag: 2, value: settings.maxClipMegabytes, min: 1, max: 1024, increment: 1, unit: "МиБ")),
             ("Размер истории", numberControl(tag: 3, value: settings.maxHistoryMegabytes, min: 1, max: 102400, increment: 1, unit: "МиБ"))
-        ], help: ["Сочетание": .clipboardShortcut, "Срок хранения": .retention, "Количество записей": .itemCount, "Размер записи": .itemSize, "Размер истории": .historySize])
+        ], help: ["Сочетание": .clipboardShortcut, "Выбор записи": .singleClickPaste, "Срок хранения": .retention, "Количество записей": .itemCount, "Размер записи": .itemSize, "Размер истории": .historySize])
         wideGroup("Программы-исключения", content: ApplicationExclusions(read: { settings.excludedBundleIDs }, write: { settings.excludedBundleIDs = $0 }, applications: applications, presentAddition: presentAddition), help: .clipboardExclusions)
         wideGroup("Шаблоны", content: snippets, help: .snippets)
     }
     required init?(coder: NSCoder) { fatalError() }
+    @objc private func toggleSingleClick(_ sender: NSButton) { settings.pasteOnSingleClick = sender.state == .on }
     private func numberControl(tag: Int, value: Int, min: Double, max: Double, increment: Double, unit: String) -> NSView {
         let field = NSTextField(string: String(value)); field.tag = tag; field.delegate = self
         field.bezelStyle = .roundedBezel

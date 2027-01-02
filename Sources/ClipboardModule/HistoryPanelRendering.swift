@@ -20,11 +20,13 @@ public func historyPanelSize(visibleFrame: CGRect) -> CGSize {
         set { panel.visibleFrameForRendering = newValue }
     }
 
-    public init(model: HistoryModel, visibleFrame: CGRect, destinationName: String? = nil, destinationBundleID: String? = nil, onPaste: @escaping ([Int64], Bool) -> Void = { _, _ in }, onCreateSnippet: @escaping (SnippetDraft) -> Void = { _ in }, settings: HomyakSettings = .shared) {
+    public init(model: HistoryModel, visibleFrame: CGRect, destinationName: String? = nil, destinationBundleID: String? = nil, onPaste: @escaping ([Int64], Bool) -> Void = { _, _ in }, onCreateSnippet: @escaping (SnippetDraft) -> Void = { _ in }, onCopy: @escaping ([Int64]) -> Void = { _ in }, settings: HomyakSettings = .shared) {
         self.model = model
         panel = HistoryPanel(model: model, settings: settings, paste: { selection, textOnly in
             onPaste(selection.compactMap { if case .clip(let record) = $0 { return record.id }; return nil }, textOnly)
-        }, snippet: { _ in }, action: { _, _ in }, createSnippet: onCreateSnippet)
+        }, snippet: { _ in }, action: { _, _ in }, createSnippet: onCreateSnippet, copy: { selection in
+            onCopy(selection.compactMap { if case .clip(let record) = $0 { return record.id }; return nil })
+        })
         panel.rendersOffscreen = true
         panel.visibleFrameForRendering = visibleFrame
         panel.setPasteDestination(name: destinationName, bundleID: destinationBundleID)
@@ -32,6 +34,10 @@ public func historyPanelSize(visibleFrame: CGRect) -> CGSize {
         panel.resetForOpening()
     }
 
+    package func setPasteFocus(_ focus: PasteFocus) { panel.setPasteFocus(focus) }
+    package func activateRow(_ row: Int, flags: NSEvent.ModifierFlags = [], single: Bool) {
+        panel.activateRow(row, flags: flags, single: single)
+    }
     public var screenshotInProgress: Bool { panel.screenshotInProgress }
     public var previewScrollOrigin: NSPoint? { panel.previewScrollOrigin }
     public func appearanceMenu() -> NSMenu { panel.appearanceMenu() }

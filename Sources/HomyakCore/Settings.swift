@@ -30,6 +30,7 @@ public final class HomyakSettings: ObservableObject {
         layoutVocabulary = LayoutVocabulary(defaults: defaults, now: now)
         defaults.register(defaults: [
             "clipboardEnabled": true,
+            "pasteOnSingleClick": false,
             "screenshotsEnabled": true,
             "layoutEnabled": true,
             "retentionDays": 30,
@@ -77,6 +78,11 @@ public final class HomyakSettings: ObservableObject {
     public var clipboardEnabled: Bool {
         get { defaults.bool(forKey: "clipboardEnabled") }
         set { set(newValue, key: "clipboardEnabled") }
+    }
+
+    public var pasteOnSingleClick: Bool {
+        get { defaults.bool(forKey: "pasteOnSingleClick") }
+        set { set(newValue, key: "pasteOnSingleClick") }
     }
 
     public var screenshotsEnabled: Bool {
