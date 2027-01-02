@@ -21,7 +21,9 @@ import ClipboardModule
     let long = try insert(store, "visible" + String(repeating: "x", count: 3993) + " hidden", now: 4)
     model.records = try store.list()
     model.query = "visible"
+    try waitForHistorySearch(model)
     expectEqual(model.filtered.map(\.id), [long])
     model.query = "hidden"
-    check(model.filtered.isEmpty)
+    try waitForHistorySearch(model)
+    expectEqual(model.filtered.map(\.id), [long])
 }

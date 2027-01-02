@@ -16,14 +16,13 @@ public enum HistoryTab: Int, Sendable {
             presentationTabs = presentationTabs.filter { identities.contains($0.key) }
             pendingPins = pendingPins.filter { identities.contains($0.key) }
             if let nearbyID, !records.contains(where: { $0.id == nearbyID }) { self.nearbyID = nil }
-            clampSelection()
-            onChange?()
+            updateSearch()
         }
     }
-    @Published public var snippets: [Snippet] = [] { didSet { onSnippetsChange?(); onChange?() } }
+    @Published public var snippets: [Snippet] = [] { didSet { onSnippetsChange?(); updateSearch() } }
     var onSnippetsChange: (() -> Void)?
     @Published public var query = "" {
-        didSet { selectedIndex = 0; nearbyID = nil; onChange?() }
+        didSet { selectedIndex = 0; nearbyID = nil; updateSearch() }
     }
     @Published public var selectedIndex = 0
     @Published public var tab: HistoryTab = .recent {
@@ -63,6 +62,7 @@ public enum HistoryTab: Int, Sendable {
     func endPresentation() {
         let session = presentationID
         presentationID = nil
+        if !query.isEmpty { query = "" }
         presentationTabs.removeAll()
         if let session {
             let store = store
@@ -113,6 +113,53 @@ public enum HistoryTab: Int, Sendable {
         tab == .pinned && presentationTabs[record.identity]?.contains(HistoryTab.pinned.rawValue) == true && !isPinned(record)
     }
 
+    private var searchTask: Task<Void, Never>?
+    private(set) var searchResult: HistorySearch?
+    public var searchPending: Bool { searchTask != nil }
+    var effectiveQuery: String { searchResult?.query ?? query }
+
+    // Keep small histories synchronous. Bound both a single record and the total scan.
+    private var requiresBackgroundSearch: Bool {
+        var budget = 32 * 1024
+        for record in records {
+            let size = record.text.utf8.count
+            budget -= size
+            if size > 4000 || budget < 0 { return true }
+        }
+        for snippet in snippets {
+            let size = snippet.title.utf8.count + snippet.text.utf8.count
+            budget -= size
+            if size > 4000 || budget < 0 { return true }
+        }
+        return false
+    }
+
+    private func updateSearch() {
+        searchTask?.cancel()
+        searchTask = nil
+        searchResult = nil
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !term.isEmpty {
+            if requiresBackgroundSearch {
+                searchTask = Task.detached(priority: .userInitiated) { [weak self, records, snippets] in
+                    guard let result = HistorySearch.find(term, records: records, snippets: snippets) else { return }
+                    await MainActor.run { [weak self] in
+                        // Check after hopping back: the query or the snapshot may have changed.
+                        guard let self, !Task.isCancelled else { return }
+                        self.searchTask = nil
+                        self.searchResult = result
+                        self.clampSelection()
+                        self.onChange?()
+                    }
+                }
+            } else {
+                searchResult = HistorySearch.find(term, records: records, snippets: snippets)
+            }
+        }
+        if !searchPending { clampSelection() }
+        onChange?()
+    }
+
     public var filtered: [ClipRecord] { matchingRecords(in: tab) }
 
     public var pinnedCount: Int {
@@ -120,12 +167,11 @@ public enum HistoryTab: Int, Sendable {
     }
 
     public func matchingRecords(in tab: HistoryTab) -> [ClipRecord] {
-        let words = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !searchPending else { return [] }
         return records.filter { record in
             guard isPinned(record) == (tab == .pinned) || presentationTabs[record.identity]?.contains(tab.rawValue) == true else { return false }
             guard record.expires == nil || record.expires! > Date().timeIntervalSince1970 else { return false }
-            let text = String(record.text.prefix(4000))
-            return words.allSatisfy { text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+            return searchResult == nil || searchResult?.clips[record.id] != nil
         }.sorted {
             if $0.used != $1.used { return $0.used > $1.used }
             return $0.id > $1.id
@@ -151,12 +197,8 @@ public enum HistoryTab: Int, Sendable {
     public func closeNearby() { nearbyID = nil }
 
     public var filteredSnippets: [Snippet] {
-        let words = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        guard !words.isEmpty else { return [] }
-        return snippets.filter { snippet in
-            let text = snippet.title + " " + String(snippet.text.prefix(4000))
-            return words.allSatisfy { text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-        }
+        guard let searchResult else { return [] }
+        return snippets.filter { searchResult.snippets[$0.id] != nil }
     }
 
     public func reloadSnippets(completion: (() -> Void)? = nil) {
