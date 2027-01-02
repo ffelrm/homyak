@@ -47,6 +47,9 @@ public func historyPanelSize(visibleFrame: CGRect) -> CGSize {
     public func selectTab(_ tab: HistoryTab) { panel.selectTab(tab) }
     public func resetForOpening() { panel.resetForOpening() }
     public func select(ids: [Int64]) { panel.selectRecords(ids: ids) }
+    public func setDeletionConfirmation(_ confirm: @escaping (NSAlert) -> Bool) {
+        panel.confirmDeletionForRendering = confirm
+    }
     public func rowMenu() -> NSMenu? { panel.rowMenu() }
     public var rowKeys: [String] { panel.rowKeysForRendering }
     public var selectedRowKeys: [String] { panel.selectedRowKeysForRendering }
